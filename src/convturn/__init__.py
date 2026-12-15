@@ -10,7 +10,7 @@ import numpy as np
 from . import _auto, _hybrid
 
 __all__ = ["pitch_shift", "auto_tune"]
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 
 def _analysis_geometry(sample_rate: int) -> tuple[int, int]:

@@ -6,6 +6,6 @@ authors:
   - family-names: Zeng
     given-names: Cheng
     email: zengcheng_cn@outlook.com
-version: "0.1.0"
+version: "0.1.1"
 repository-code: "https://github.com/ConvSound/ConvTurn"
 license: GPL-3.0-only

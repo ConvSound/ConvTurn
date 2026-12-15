@@ -7,32 +7,32 @@ and indicate changes when sharing the recordings or your adaptations.
 
 ## Recordings
 
-The readings are from [LibriSpeech, OpenSLR SLR12](https://www.openslr.org/12/),
-compiled by Vassil Panayotov, Guoguo Chen, Daniel Povey and Sanjeev Khudanpur
-from LibriVox audiobooks. The excerpts and individual license records were
-obtained via [librosa's audio collection](https://librosa.org/data/audio/).
+Julia Wilkins, Prem Seetharaman, Alison Wahl and Bryan Pardo (2018).
+[VocalSet: A Singing Voice Dataset, version 1.2](https://doi.org/10.5281/zenodo.1442513).
+Zenodo. The two soloists sing *Row, Row, Row Your Boat* using the
+dataset's straight singing technique. Singer IDs and voice types follow
+`readme-anon.txt` in the archive.
 
-| Files | Work and reader | Source and license record |
+| Input | Singer | Original path in `VocalSet1-2.zip` |
 | --- | --- | --- |
-| `male.wav`, `male-plus1.wav`, `male-auto.wav` | *The Age of Chivalry*, Chapter 18: Perceval, read by Anders Lankford | [3436-172162-0000 audio](https://librosa.org/data/audio/3436-172162-0000.hq.ogg) · [credit and license](https://librosa.org/data/audio/3436-172162-0000.txt) |
-| `female.wav`, `female-plus1.wav`, `female-auto.wav` | *Sense and Sensibility*, Chapter 18, by Jane Austen, read by Heather Barnett | [198-209-0000 audio](https://librosa.org/data/audio/198-209-0000.hq.ogg) · [credit and license](https://librosa.org/data/audio/198-209-0000.txt) |
+| `male.wav` | M3, tenor | `data_by_singer/male3/excerpts/straight/m3_row_straight.wav` |
+| `female.wav` | F2, soprano | `data_by_singer/female2/excerpts/straight/f2_row_straight.wav` |
 
-## Changes by Zeng Cheng, 2026
+The [Zenodo record](https://zenodo.org/records/1442513) lists the archive
+MD5 as `c5e5efab412637fc94972b93c343a2f0`. Both inputs are complete,
+byte-for-byte copies of the original WAVs with new filenames.
 
-- Inputs: decoded each complete mono Ogg excerpt at 16 kHz, resampled to
-  48 kHz with FFmpeg and encoded as 16-bit PCM WAV. No trimming or added
-  gain. Upsampling does not recover spectrum above the original 8 kHz Nyquist.
-- `-plus1`: ConvTurn fixed shift of +1 semitone.
-- `-auto`: ConvTurn chromatic correction with full strength and an 80 ms
-  smoothing time. Both renders start from the same input, not each other.
-  The signals were rounded to PCM16 without clipping or loudness matching.
+## Processing by Zeng Cheng, 2026
 
-To reproduce a dry conversion from the linked file, substitute the source
-and destination names below. For processed outputs, see [render.py](../render.py).
+ConvTurn 0.1.1 generated each output directly from the corresponding input.
 
-```sh
-ffmpeg -i 3436-172162-0000.hq.ogg -map_metadata -1 -ar 48000 -c:a pcm_s16le male.wav
-```
+- `male-plus1.wav` and `female-plus1.wav` raise the pitch by one semitone.
+- `male-auto.wav` and `female-auto.wav` apply chromatic pitch correction
+  at full strength with an 80 ms smoothing time.
 
-These are voice processing demonstrations, not endorsements by the readers,
-corpus creators, LibriVox or librosa.
+[The rendering script](../render.py) preserves the original 44.1 kHz
+sample rate, mono channel and sample count. It rounds the results to
+16-bit PCM, checks for clipping and applies no loudness adjustment.
+
+Use of these recordings does not imply endorsement by the singers or
+dataset creators.

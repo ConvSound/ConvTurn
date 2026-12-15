@@ -1560,7 +1560,10 @@ def _estimate_frame_f0_from_candidates(
     sigma_cents = max(10.0, float(gate.harmonic_tolerance_cents) * 0.6)
     best_f0 = None
     best_score = -1.0
-    for f0 in f0_values:
+    # A submultiple can explain the same peaks with larger harmonic indices.
+    # Keep the higher grid unless the lower one explains more peak energy.
+    score_margin = 0.005 * total_weight
+    for f0 in reversed(f0_values):
         score = 0.0
         used_harmonics: set[int] = set()
         for f, w in zip(freqs, weights):
@@ -1575,7 +1578,7 @@ def _estimate_frame_f0_from_candidates(
             harmonic_penalty = 0.70 if h in used_harmonics else 1.0
             used_harmonics.add(h)
             score += harmonic_penalty * float(w) * float(np.exp(-0.5 * (err / sigma_cents) ** 2.0))
-        if score > best_score:
+        if score > best_score + score_margin:
             best_score = score
             best_f0 = float(f0)
 
@@ -2806,13 +2809,14 @@ def _match_candidates_to_tracks(
                 and track.harmonic_index is not None
                 and cand.harmonic_index != track.harmonic_index
             ):
-                if not is_octave_relabel(
-                    cand.harmonic_index,
-                    track.harmonic_index,
-                ):
-                    continue
+                # A grid change can relabel a continuous partial. Keep the wider
+                # octave tolerance, but require a tight prediction for other changes.
                 candidate_f0 = float(cand.f_src_hz) / float(cand.harmonic_index)
-                if abs(float(cand.f_src_hz) - predicted_frequency) > 0.20 * candidate_f0:
+                if is_octave_relabel(cand.harmonic_index, track.harmonic_index):
+                    tolerance_hz = 0.20 * candidate_f0
+                else:
+                    tolerance_hz = min(14.0, 0.11 * candidate_f0)
+                if abs(float(cand.f_src_hz) - predicted_frequency) > tolerance_hz:
                     continue
             d = _frequency_distance_cents(cand.f_src_hz, predicted_frequency)
             if d <= gate:
@@ -3213,8 +3217,12 @@ class _TrackedPeakKernelRenderer:
                 track.f_src_hz,
             )
 
-            # Trapezoidal integration of the shifted oscillator frequency.
-            phase_out = float(track.phase_out) + 0.5 * (float(track.omega_out) + float(cand.omega_out)) * float(self.synthesis_hop)
+            # Integrate between window centers. The oscillator stores phase at
+            # sample zero, so translate back using the new frame's frequency.
+            prev_omega = float(track.omega_out)
+            next_omega = float(cand.omega_out)
+            phase_out = float(track.phase_out) + 0.5 * (prev_omega + next_omega) * self.synthesis_hop
+            phase_out += 0.5 * self.frame_size * (prev_omega - next_omega)
 
             # Optional PLL-like source phase correction. Default is 0.0, so the
             # shifted oscillator is governed by its own integrated phase.
@@ -4170,6 +4178,7 @@ def render(
     normalized = _normalize_samples(samples)
     processor = make_processor(
         stft, cents, enable_gh=enable_gh, limit_frame_peak=limit_frame_peak,
+        harmonic_f0_max_hz=1000.0,
         enable_harmonic_texture_partition=True,
     )
     diagnostics = bool(diagnostic_source_partition or diagnostic_output_branches)

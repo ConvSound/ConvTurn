@@ -10,25 +10,24 @@ real-time plug-in, a source separator or a polyphonic pitch editor.
 
 ## Listen
 
-Each pair of renders starts from the same mono PCM input. Pitch raises it
-by one semitone. Auto uses the nearest chromatic note, full strength and an
-80 ms smoothing time.
+Two singers perform *Row, Row, Row Your Boat* a cappella. Both outputs
+in each row use that singer's dry take. **Pitch** raises it by one semitone.
+**Auto** corrects it toward the nearest chromatic note at full strength
+with 80 ms smoothing.
 
-| Spoken excerpt | Input | Pitch +1 | Auto |
+| Singer | Input | Pitch +1 | Auto |
 | --- | --- | --- | --- |
-| Anders Lankford, 16.75 s | [Dry](examples/audio/male.wav) | [+1](examples/audio/male-plus1.wav) | [Auto](examples/audio/male-auto.wav) |
-| Heather Barnett, 13.91 s | [Dry](examples/audio/female.wav) | [+1](examples/audio/female-plus1.wav) | [Auto](examples/audio/female-auto.wav) |
+| M3 · Tenor · 14.12 s | [Dry](examples/audio/male.wav) | [+1](examples/audio/male-plus1.wav) | [Auto](examples/audio/male-auto.wav) |
+| F2 · Soprano · 14.94 s | [Dry](examples/audio/female.wav) | [+1](examples/audio/female-plus1.wav) | [Auto](examples/audio/female-auto.wav) |
 
-These are **unmatched** renders. There is no post-render gain adjustment.
-Relative to each input, whole-file RMS changes by −3.8 / −2.8 dB for the
-first row and −5.2 / −2.1 dB for the second (Pitch / Auto). Match playback
-levels when judging timbre. These speech examples illustrate the controls,
-not note accuracy on singing. They come from 16 kHz recordings resampled to
-48 kHz, so they cannot demonstrate preservation of content above 8 kHz.
+All six files are mono 44.1 kHz PCM16 WAVs. No gain adjustment was applied.
+Relative to the input, whole-file RMS changes by −0.85 dB (Pitch) and
+−0.81 dB (Auto) for M3, and +0.10 dB (Pitch) and −0.04 dB (Auto) for F2.
+Match playback levels when comparing timbre.
 
-Audio: [LibriSpeech](https://www.openslr.org/12/) via librosa,
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-See [credits, original files and processing](examples/audio/ATTRIBUTION.md).
+The recordings come from [VocalSet 1.2](https://doi.org/10.5281/zenodo.1442513)
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+See [credits, source paths and processing](examples/audio/ATTRIBUTION.md).
 
 ## Install
 
@@ -116,8 +115,12 @@ See [the example](examples/render.py) for PCM16 conversion with a clipping check
 1. **Track partials.** Estimate instantaneous frequencies from the STFT,
    refine reliable peaks and associate them across frames. A harmonic grid
    helps propose and continue weak partials without forcing every frequency
-   onto a harmonic multiple. For closely spaced harmonics, neighboring
-   main lobes can raise the local background estimate. When both of the
+   onto a harmonic multiple. Both modes search up to 1,000 Hz for the
+   grid fundamental. When grids score nearly equally, the search favors
+   the higher fundamental. A peak close to a track's predicted frequency
+   can stay on that track even if its harmonic number changes.
+   For closely spaced harmonics, neighboring main lobes can raise the
+   local background estimate. When both of the
    first two harmonics are observed and the grid is reliable, the renderer
    rechecks local peaks with a narrower sinusoidal fit. These extra peaks
    do not vote on Auto's target note.
@@ -126,8 +129,10 @@ See [the example](examples/render.py) for PCM16 conversion with a clipping check
    the correction. It does not run an external pitch tracker. Frames without
    a usable note pass through in Auto while analysis state keeps advancing.
 3. **Resynthesize and recombine.** Move the tracked sinusoids with an
-   oscillator bank. A cepstral envelope guides formant-aware amplitude
-   remapping. Move associated ridge texture with its partial. Process the
+   oscillator bank. Continuing oscillators advance their phase between
+   window centers to keep overlapping frames aligned as pitch changes.
+   A cepstral envelope guides formant-aware amplitude remapping.
+   Move associated ridge texture with its partial. Process the
    remaining waveform residual separately with band-dependent IF remapping
    and gains, then recombine all three signals by weighted overlap-add.
    Local gradient-heap (GH) phase reconstruction acts on the remaining
@@ -153,7 +158,7 @@ acknowledgement is appreciated, not required. See [CITATION.cff](CITATION.cff)
 and record the version used. For example:
 
 > Zeng Cheng. ConvTurn: IF-domain pitch shifting and scale correction for solo
-> vocals. Version 0.1.0, ConvSound Studio, 2026. Software.
+> vocals. Version 0.1.1, ConvSound Studio, 2026. Software.
 
 ## Licensing and contributions
 
