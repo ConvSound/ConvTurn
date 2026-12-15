@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "convturn"
+dynamic = ["version"]
+description = "Monophonic vocal pitch shifting and scale correction with IF-domain partial resynthesis"
+readme = "README.md"
+authors = [{name = "Zeng Cheng", email = "zengcheng_cn@outlook.com"}]
+requires-python = ">=3.11"
+license = "GPL-3.0-only"
+license-files = ["LICENSE", "LICENSING.md", "TRADEMARKS.md"]
+dependencies = ["numpy>=1.26", "scipy>=1.12"]
+keywords = ["audio", "pitch-shifting", "pitch-correction", "vocals", "dsp"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Multimedia :: Sound/Audio :: Analysis",
+    "Topic :: Multimedia :: Sound/Audio :: Sound Synthesis",
+]
+
+[project.urls]
+Repository = "https://github.com/ConvSound/ConvTurn"
+
+[project.scripts]
+convturn = "convturn.__main__:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "convturn.__version__"}
+
+[tool.setuptools.packages.find]
+where = ["src"]

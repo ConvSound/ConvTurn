@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If ConvTurn contributed to your work, please cite the software version you used."
+type: software
+title: "ConvTurn: IF-domain pitch shifting and scale correction for solo vocals"
+authors:
+  - family-names: Zeng
+    given-names: Cheng
+    email: zengcheng_cn@outlook.com
+version: "0.1.0"
+repository-code: "https://github.com/ConvSound/ConvTurn"
+license: GPL-3.0-only
