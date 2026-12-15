@@ -30,8 +30,8 @@ class IFEncodedSpectrum:
         Estimated instantaneous frequency for each bin in Hz, derived from
         inter-frame phase advance.
     analysis_phase:
-        Raw analysis phase angle(X[k]). It is kept for first-frame phase
-        initialization and for later peak/region phase-locking work.
+        Raw phase angle(X[k]) used to initialize synthesis phase and
+        estimate partial phases.
     """
 
     magnitude: np.ndarray
@@ -78,8 +78,7 @@ class PeakKernelHarmonicGateConfig:
     harmonic_gate_start_freq_hz: float = 3000.0
     harmonic_tolerance_cents: float = 35.0
     high_harmonic_tolerance_cents: float = 25.0
-    # Candidate admission uses the structure weights below.
-    # The historic combined threshold does not gate rendering.
+    # Compatibility field. Candidate admission uses the structure thresholds below.
     min_harmonic_weight: float = 0.25
     min_structure_weight: float = 0.10
     high_min_structure_weight: float = 0.10
@@ -269,7 +268,7 @@ class HarmonicTransition:
 
 @dataclass(slots=True)
 class HarmonicTexturePartition:
-    """Complementary complex source split plus future remap ownership metadata."""
+    """Texture and remaining spectra with per-bin track and remapping metadata."""
 
     texture_spectrum: np.ndarray
     remaining_spectrum: np.ndarray
@@ -440,8 +439,8 @@ def gather_remap_if_spectrum(
     For each output bin k_out, gather from input position:
         k_src = k_out / pitch_ratio
 
-    This is kept as a baseline and as a candidate for envelope/residual remap.
-    It is not expected to preserve harmonic partial complex-lobe coherence well.
+    The weak-shift, core-fill and risky-band residual paths use this remap.
+    Tracked partials are synthesized separately.
     """
     if pitch_ratio <= 0.0:
         raise ValueError("pitch_ratio must be > 0")
@@ -537,7 +536,7 @@ def find_spectral_peaks_for_kernel(
     """Peak picker for sinusoidal peak-kernel rendering.
 
     global:
-        old global relative threshold. Kept for A/B.
+        threshold relative to the largest magnitude in the frame.
     band:
         frequency-band relative threshold. This keeps weak high-frequency
         harmonics from being removed by strong low-frequency peaks.
@@ -1386,9 +1385,8 @@ def _power_phase_spectral_crossfade(
     Directly evaluating ``(1-a)R + aR_shift`` can create deep notches when the
     two branches carry related energy but have different synthesis phases.
     Here the magnitude is interpolated in power and the phase follows the
-    shortest angular path. At a=0/1 the result is exactly the original/shifted
-    spectrum. The transition is still an experimental compromise, but it
-    avoids the most obvious coherent subtraction mechanism.
+    shortest angular path. Bins with combined magnitude at or below
+    ``eps`` are set to zero.
     """
     R0 = np.asarray(original_spectrum, dtype=np.complex128)
     R1 = np.asarray(shifted_spectrum, dtype=np.complex128)
@@ -2049,23 +2047,14 @@ def _apply_harmonic_gate_to_candidates(
     enable_guided_evidence: bool | None = None,
     guided_continuation_only: bool = False,
 ) -> tuple[list[PartialCandidate], float | None, float]:
-    """Attach split structure/render/subtract weights to candidates.
+    """Weight candidates for tracking, rendering and source subtraction.
 
-    Separate three decisions that were previously
-    coupled in ``harmonic_weight``:
-        structure_weight: harmonic-grid + kernel-fit confidence. It controls
-            candidate retention, track create/update, and source-side residual
-            subtraction.
-        contrast_gain / render_weight: peak-to-floor contrast only attenuates
-            shifted harmonic rendering. It no longer hard-prunes high-band
-            candidates by itself.
-        subtract_weight: source-frequency harmonic subtraction strength. It is
-            tied to structure_weight, not render_weight, so low-contrast but
-            structurally valid harmonics do not leak unchanged through residual.
+    ``structure_weight`` determines which candidates can start or update a
+    track. Multiplying it by ``contrast_gain`` gives ``render_weight``, also
+    stored as ``harmonic_weight``.
 
-    ``harmonic_weight`` is kept as a legacy alias for render_weight so older
-    debug code or external callers do not fail, but internal track admission no
-    longer depends on it.
+    ``subtract_weight`` equals ``structure_weight`` so attenuating a low-contrast
+    partial during rendering does not leave more of it in the unshifted residual.
     """
     if not candidates:
         return [], None, 0.0
@@ -2216,9 +2205,7 @@ def _apply_harmonic_gate_to_candidates(
             contrast_gain = base_contrast_gain
             structure_min = float(gate.high_min_structure_weight)
         else:
-            # Low/mid partials are perceptually important and usually more stable.
-            # Keep the earlier low/mid floor strategy, but make it a structure/render
-            # split instead of a single all-purpose harmonic_weight.
+            # Low and mid bands have separate floors for structure and contrast.
             structure_weight = max(0.35, float(cand.harmonic_grid_score)) * max(0.50, fit_score)
             contrast_floor = float(np.clip(gate.low_mid_contrast_floor, 0.0, 1.0))
             contrast_gain = max(contrast_floor, base_contrast_weight)
@@ -2284,7 +2271,7 @@ def _apply_harmonic_gate_to_candidates(
         cand.contrast_gain = contrast_gain
         cand.render_weight = render_weight
         cand.subtract_weight = subtract_weight
-        cand.harmonic_weight = render_weight  # legacy alias: now means render_weight.
+        cand.harmonic_weight = render_weight
         cand.confidence = structure_weight
 
         if structure_weight >= structure_min:
@@ -3778,8 +3765,8 @@ class IFSpectralPeakKernelResidualHybridProcessor(_TrackedPeakKernelRenderer):
                 self.gh = ResidualGH(ctx.stft, ctx.sample_rate)
             raw = ctx.input_samples
             if raw is None:
-                # Legacy frame callers only supply windowed samples. The first Hann
-                # sample cannot be recovered; file and Auto paths supply raw input.
+                # Only windowed samples are available here. The first Hann
+                # coefficient is zero, so the first sample cannot be recovered.
                 window = ctx.stft.analysis_window_2d
                 raw = np.divide(frame, window, out=np.zeros_like(frame), where=window != 0.)
             self.gh.observe(ctx.analysis_offset - self.input_prefix, raw[:ctx.valid_input_length, 0])

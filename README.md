@@ -31,32 +31,32 @@ See [credits, source paths and processing](examples/audio/ATTRIBUTION.md).
 
 ## Install
 
-Use Python 3.11 or newer. From the repository root, in a virtual environment:
+ConvTurn requires Python 3.11+, NumPy 1.26+ and SciPy 1.12+.
+Run these commands from the repository root.
 
 ```sh
 python -m pip install .
 convturn --version
 ```
 
-ConvTurn requires NumPy 1.26+ and SciPy 1.12+. Processing is local and requires
-no model downloads. The demo script and audio are available in the Git
-repository only. They are excluded from both the source distribution and wheel.
+Processing runs locally without model downloads. The demo script and
+recordings are included only in the Git repository.
 
 ## Command line
 
 ```sh
 convturn pitch examples/audio/male.wav raised.wav --semitones 1
 convturn auto examples/audio/female.wav tuned.wav
-convturn auto vocal.wav tuned-minor.wav --key Bb --scale minor --strength 0.7 --retune-ms 45
+convturn auto examples/audio/female.wav tuned-minor.wav --key Bb --scale minor --strength 0.7 --retune-ms 45
 ```
 
 Use `python -m convturn` instead of `convturn` if the console script is
 not on your PATH. Use a new output path for every run. The CLI reads
 mono integer PCM WAV (8, 16, 24 or 32 bit) with a standard or extensible
-RIFF/WAVE header. It rejects floating-point WAV files, even in bypass mode.
+RIFF/WAVE header. Floating-point WAV input is unsupported.
 The output keeps the sample rate and PCM container width. Processing uses
 float32 audio, so a 32-bit integer round trip is not bit-exact. Leave
-headroom: the CLI clips to the PCM range when writing.
+headroom because the CLI clips to the PCM range when writing.
 
 ## Python
 
@@ -70,7 +70,7 @@ x = pcm.astype(np.float32) / 32768.0
 raised = pitch_shift(x, rate, semitones=1.0)
 corrected = auto_tune(x, rate, key="D", scale="major", strength=0.8, retune_ms=60)
 
-# Float WAV for a DAW or the Python API, not for the integer-only CLI.
+# Save floating-point WAVs for use in a DAW.
 wavfile.write("raised-float.wav", rate, raised)
 wavfile.write("corrected-float.wav", rate, corrected)
 ```
@@ -94,10 +94,23 @@ and hop at higher sample rates so low harmonics remain resolvable:
 | `strength=1.0` | Fraction of the desired pitch correction, not a wet/dry mix. Zero bypasses correction. |
 | `retune_ms=80.0` | Nonnegative smoothing time constant for the correction in cents. Zero updates immediately. |
 
-From a Git checkout, run `python examples/render.py renders` to regenerate
-the four wet demos. The output directory must not already exist.
-The four outputs were rendered with CPython 3.11.15, NumPy 2.4.3 and SciPy 1.17.1.
-See [the example](examples/render.py) for PCM16 conversion with a clipping check.
+## Reproduce the demos
+
+Run the [rendering script](examples/render.py) from the repository root
+to regenerate the four processed WAVs. It checks for clipping before
+writing each PCM16 file. The output directory must not already exist.
+
+```sh
+python examples/render.py renders
+```
+
+The bundled demos were rendered with these versions.
+
+| Component | Version |
+| --- | --- |
+| CPython | 3.11.15 |
+| NumPy | 2.4.3 |
+| SciPy | 1.17.1 |
 
 ## How it works
 
@@ -109,10 +122,9 @@ See [the example](examples/render.py) for PCM16 conversion with a clipping check
    the higher fundamental. A peak close to a track's predicted frequency
    can stay on that track even if its harmonic number changes.
    For closely spaced harmonics, neighboring main lobes can raise the
-   local background estimate. When both of the
-   first two harmonics are observed and the grid is reliable, the renderer
-   rechecks local peaks with a narrower sinusoidal fit. These extra peaks
-   do not vote on Auto's target note.
+   local background estimate. If the grid is reliable and the first two
+   harmonics are present, the renderer rechecks local peaks with a narrower
+   sinusoidal fit. These extra peaks do not vote on Auto's target note.
 2. **Choose the shift.** Pitch supplies a constant ratio. Auto reads note F0
    from observed partials, chooses a scale degree with hysteresis and smooths
    the correction. It does not run an external pitch tracker. Frames without
