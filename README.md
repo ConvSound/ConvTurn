@@ -42,18 +42,6 @@ ConvTurn requires NumPy 1.26+ and SciPy 1.12+. Processing is local and requires
 no model downloads. The demo script and audio are available in the Git
 repository only. They are excluded from both the source distribution and wheel.
 
-### Tested environment
-
-The bundled demos and local tests used the `pv` Conda environment:
-
-| Component | Version |
-| --- | --- |
-| CPython | 3.11.15 |
-| NumPy | 2.4.3 |
-| SciPy | 1.17.1 |
-
-Conda is optional.
-
 ## Command line
 
 ```sh
@@ -108,6 +96,7 @@ and hop at higher sample rates so low harmonics remain resolvable:
 
 From a Git checkout, run `python examples/render.py renders` to regenerate
 the four wet demos. The output directory must not already exist.
+The four outputs were rendered with CPython 3.11.15, NumPy 2.4.3 and SciPy 1.17.1.
 See [the example](examples/render.py) for PCM16 conversion with a clipping check.
 
 ## How it works
