@@ -10,8 +10,9 @@ real-time plug-in, a source separator or a polyphonic pitch editor.
 
 ## Listen
 
-Two singers perform *Row, Row, Row Your Boat* a cappella. Both outputs
-in each row use that singer's dry take. **Pitch** raises it by one semitone.
+Two singers perform *Row, Row, Row Your Boat* a cappella. ConvTurn 0.2.0
+processed the same dry take in both modes for each singer.
+**Pitch** raises it by one semitone.
 **Auto** corrects it toward the nearest chromatic note at full strength
 with 80 ms smoothing.
 
@@ -21,8 +22,8 @@ with 80 ms smoothing.
 | F2 · Soprano · 14.94 s | [Dry](examples/audio/female.wav) | [+1](examples/audio/female-plus1.wav) | [Auto](examples/audio/female-auto.wav) |
 
 All six files are mono 44.1 kHz PCM16 WAVs. No gain adjustment was applied.
-Relative to the input, whole-file RMS changes by −0.85 dB (Pitch) and
-−0.81 dB (Auto) for M3, and +0.10 dB (Pitch) and −0.04 dB (Auto) for F2.
+Relative to the input, whole-file RMS changes by −0.63 dB (Pitch) and
+−0.59 dB (Auto) for M3, and −0.13 dB in both modes for F2.
 Match playback levels when comparing timbre.
 
 The recordings come from [VocalSet 1.2](https://doi.org/10.5281/zenodo.1442513)
@@ -124,25 +125,34 @@ The bundled demos were rendered with these versions.
    For closely spaced harmonics, neighboring main lobes can raise the
    local background estimate. If the grid is reliable and the first two
    harmonics are present, the renderer rechecks local peaks with a narrower
-   sinusoidal fit. These extra peaks do not vote on Auto's target note.
-2. **Choose the shift.** Pitch supplies a constant ratio. Auto reads note F0
-   from observed partials, chooses a scale degree with hysteresis and smooths
-   the correction. It does not run an external pitch tracker. Frames without
-   a usable note pass through in Auto while analysis state keeps advancing.
-3. **Resynthesize and recombine.** Move the tracked sinusoids with an
-   oscillator bank. Continuing oscillators advance their phase between
-   window centers to keep overlapping frames aligned as pitch changes.
-   A cepstral envelope guides formant-aware amplitude remapping.
-   Move associated ridge texture with its partial. Process the
-   remaining waveform residual separately with band-dependent IF remapping
-   and gains, then recombine all three signals by weighted overlap-add.
-   Local gradient-heap (GH) phase reconstruction acts on the remaining
-   residual around detected attacks and on selected steady high-frequency
-   carriers, not on the partials. At sample rates of 20 kHz or below, the
-   residual uses the standard IF path without GH.
+   sinusoidal fit. For well-separated harmonics, it also checks for weak
+   peaks below 1 kHz. Auto chooses the current note before these extra
+   peaks enter the tracker.
+2. **Choose the shift.** Pitch supplies a constant ratio. Auto estimates
+   the fundamental from observed partials, chooses a scale degree with
+   hysteresis and smooths the correction. Both drive the same oscillator
+   bank. For continuous low partials, the renderer advances phase using
+   the average pitch ratio between adjacent window centers.
+3. **Follow attacks and releases.** A joint sinusoidal fit estimates how
+   the amplitude of each resolved low partial changes within a window.
+   In the midrange, neighboring harmonics can share a phase reference.
+   When several fade together, the renderer limits their output levels
+   while keeping their tracks available for the next frame. A cepstral
+   envelope guides formant-aware amplitude remapping.
+4. **Recombine the sound.** The oscillators synthesize partials directly
+   in the time domain. The renderer shifts nearby spectral texture with
+   each partial and remaps the remaining residual by frequency band.
+   Local gradient-heap (GH) phase reconstruction acts on this residual
+   around attacks and on selected steady high-frequency carriers. At
+   20 kHz or below, the residual uses instantaneous frequency alone.
+   Weighted overlap-add combines the frames. When Auto loses a usable
+   note, it returns to the dry signal while tracking continues. It can
+   adjust phase in the overlap to reduce cancellation at both transitions.
 
 Large shifts, rapid note changes and ambiguous voicing can produce artifacts
-or wrong note choices. The hop is not an end-to-end latency measurement.
+or wrong note choices. Brief level dips can still occur as Auto switches
+between dry and corrected audio. End-to-end latency also depends on window
+buffering and processing time.
 
 ## Acknowledgements
 
@@ -159,7 +169,7 @@ acknowledgement is appreciated, not required. See [CITATION.cff](CITATION.cff)
 and record the version used. For example:
 
 > Zeng Cheng. ConvTurn: IF-domain pitch shifting and scale correction for solo
-> vocals. Version 0.1.1, ConvSound Studio, 2026. Software.
+> vocals. Version 0.2.0, ConvSound Studio, 2026. Software.
 
 ## Licensing and contributions
 

@@ -24,11 +24,14 @@ byte-for-byte copies of the original WAVs with new filenames.
 
 ## Processing by Zeng Cheng, 2026
 
-ConvTurn 0.1.1 generated each output directly from the corresponding input.
+ConvTurn 0.2.0 rendered the four processed examples from the two unchanged
+VocalSet inputs above. Both modes use the same harmonic tracking and
+resynthesis engine.
 
 - `male-plus1.wav` and `female-plus1.wav` raise the pitch by one semitone.
 - `male-auto.wav` and `female-auto.wav` apply chromatic pitch correction
-  at full strength with an 80 ms smoothing time.
+  at full strength with an 80 ms smoothing time. Auto adjusts phase in
+  selected overlaps between corrected and dry audio to reduce cancellation.
 
 [The rendering script](../render.py) preserves the original 44.1 kHz
 sample rate, mono channel and sample count. It rounds the results to

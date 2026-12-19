@@ -8,6 +8,7 @@ import math
 
 import numpy as np
 
+from ._boundary import Boundary
 from ._hybrid import make_processor
 from ._stft import FrameContext, STFTConfig, process_samples
 
@@ -79,12 +80,13 @@ def auto_tune(samples: np.ndarray, sample_rate: int, *, key: str = "C",
     # Include preceding overlapping windows at the first real sample.
     pad = ((frame_size - 1) // analysis_hop) * analysis_hop
     renderer.input_prefix = pad
+    boundary = Boundary(stft)
     padded = np.pad(x.reshape(-1), (pad, 0))
 
     def process(frame: np.ndarray, ctx: FrameContext) -> np.ndarray:
         wet = renderer(frame, ctx)
         # Even dry frames advance tracks and analysis phases for the next note.
-        return frame if control.target is None else wet
+        return boundary.select(renderer.observations, frame, ctx, wet, control.target is None)
 
     y = process_samples(padded, sample_rate, stft, process)
     return y[pad:].reshape(x.shape)

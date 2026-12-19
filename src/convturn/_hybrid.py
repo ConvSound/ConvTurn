@@ -11,6 +11,7 @@ from dataclasses import dataclass, fields, replace
 import numpy as np
 from scipy.fft import irfft, rfft
 
+from ._dynamics import PartialDynamics
 from ._gh import ResidualGH
 from ._stft import FrameContext, STFTConfig, process_samples
 
@@ -2971,10 +2972,12 @@ class _TrackedPeakKernelRenderer:
         self.guided_f0_stable_frames_by_channel: list[int] | None = None
         self.transition_by_channel: list[HarmonicTransition] | None = None
         self.next_track_id = 1
+        self.dynamics: list[PartialDynamics] = []
 
     def _ensure_track_state(self, channels: int) -> None:
         if self.tracks_by_channel is None or len(self.tracks_by_channel) != channels:
             self.tracks_by_channel = [[] for _ in range(channels)]
+            self.dynamics = [PartialDynamics() for _ in range(channels)]
             self.prev_log_envelopes_by_channel = [None for _ in range(channels)]
             self.prev_guided_f0_by_channel = [None for _ in range(channels)]
             self.guided_f0_stable_frames_by_channel = [0 for _ in range(channels)]
@@ -3110,6 +3113,71 @@ class _TrackedPeakKernelRenderer:
         self._attach_envelope_gains(candidates, log_env, sample_rate)
         return candidates
 
+    def _resolved_peaks(
+        self, candidates: list[PartialCandidate], encoded: IFEncodedSpectrum,
+        spectrum: np.ndarray, sample_rate: int, frame_index: int,
+        window: np.ndarray, ch: int,
+    ) -> list[PartialCandidate]:
+        """Recover isolated weak peaks below the low band's relative threshold.
+
+        Estimate the audible spacing again using only strict peaks. The tracking
+        grid can be a subharmonic, and a single anchor cannot establish a note.
+        """
+        gate = self.harmonic_gate
+        grid = self.prev_guided_f0_by_channel[ch]
+        if (not gate.enabled or not gate.low_f0_recovery or grid is None
+                or self.guided_f0_stable_frames_by_channel[ch] < gate.guided_f0_min_stable_frames):
+            return []
+        strict = [c for c in candidates if c.proposal_kind == "strict"]
+        step = sample_rate / self.frame_size
+        note = _observed_control_f0(
+            strict, encoded, grid, gate, spectrum=spectrum, window=window, bin_hz=step,
+            grid_confidence=0., max_if_offset_bins=self.safety.max_if_offset_bins,
+        )
+        if note is None or note / step <= 4.5:
+            return []
+        for order in (1, 2):
+            if not any(_frequency_distance_cents(c.f_src_hz, note * order) <= 30 for c in strict):
+                return []
+
+        mag = encoded.magnitude
+        limit = min(len(mag) - 5, int(np.ceil(1000 / step)))
+        if limit < 4:
+            return []
+        threshold = self.peak_rel_threshold * mag[1:limit + 1].max()
+        peaks = []
+        for k in range(max(4, int(2.5 * note / step)), limit + 1):
+            if mag[k] > threshold or not _is_local_maximum(mag, k):
+                continue
+            hz = float(encoded.inst_freq_hz[k])
+            if not 0 < hz < 1000 or abs(hz / step - k) > self.safety.max_if_offset_bins:
+                continue
+            order = round(hz / note)
+            if (order < 3 or abs(hz - order * note) > .15 * note
+                    or _frequency_distance_cents(hz, order * note) > gate.harmonic_tolerance_cents):
+                continue
+            if any(abs(c.peak_bin - k) <= 3 for c in candidates):
+                continue
+            if any(_is_local_maximum(mag, j) and mag[j] >= mag[k] * 10**(-15 / 20)
+                   for j in range(k - 3, k + 4) if j != k):
+                continue
+            peaks.append(k)
+        if not peaks:
+            return []
+        nodes = _parameterize_peak_kernel_candidates(
+            encoded, spectrum, np.array(peaks), sample_rate, self.frame_size, window,
+            frame_index, self.pitch_ratio, self.safety, replace(gate, kernel_fit_radius_bins=1),
+        )
+        supported = [c for c in nodes if c.kernel_fit_score >= .90
+                     and c.prominence_db >= self.safety.local_prominence_db]
+        accepted, _, _ = _apply_harmonic_gate_to_candidates(
+            supported, gate, f0_hint=(note, 1.), enable_guided_evidence=False,
+        )
+        for c in accepted:
+            c.proposal_kind = "resolved_observed"
+            c.harmonic_index = round(c.f_src_hz / grid)
+        return accepted
+
     def _create_track(self, cand: PartialCandidate) -> PartialTrack:
         track = PartialTrack(
             track_id=self.next_track_id,
@@ -3131,15 +3199,10 @@ class _TrackedPeakKernelRenderer:
         self.next_track_id += 1
         return track
 
-    def _render_track(
-        self,
-        y: np.ndarray,
-        track: PartialTrack,
-        n: np.ndarray,
-        analysis_window: np.ndarray,
-        nyquist: float,
-        gain: float,
-    ) -> None:
+    def _oscillator(
+        self, track: PartialTrack, n: np.ndarray, analysis_window: np.ndarray,
+        nyquist: float, gain: float, phase: float,
+    ) -> np.ndarray | float:
         max_render_freq = _peak_kernel_render_limit_hz(
             f_src_hz=track.f_src_hz,
             harmonic_index=track.harmonic_index,
@@ -3147,9 +3210,9 @@ class _TrackedPeakKernelRenderer:
             gate=self.harmonic_gate,
         )
         if max_render_freq > 0.0 and track.f_out_hz > max_render_freq:
-            return
+            return 0.0
         if not (0.0 < track.f_out_hz < nyquist):
-            return
+            return 0.0
         amp = (
             float(self.amplitude_gain)
             * float(gain)
@@ -3158,8 +3221,8 @@ class _TrackedPeakKernelRenderer:
             * float(track.envelope_gain_smooth)
         )
         if amp <= 0.0:
-            return
-        y += amp * analysis_window * np.cos(float(track.phase_out) + float(track.omega_out) * n)
+            return 0.0
+        return amp * analysis_window * np.cos(float(phase) + float(track.omega_out) * n)
 
     def _advance_tracks_and_render(
         self,
@@ -3168,6 +3231,7 @@ class _TrackedPeakKernelRenderer:
         n: np.ndarray,
         analysis_window: np.ndarray,
         sample_rate: int,
+        voices: list[tuple[PartialTrack, float]] | None = None,
     ) -> np.ndarray:
         assert self.tracks_by_channel is not None
         tracks = self.tracks_by_channel[ch]
@@ -3193,6 +3257,13 @@ class _TrackedPeakKernelRenderer:
 
         y = np.zeros(self.frame_size, dtype=np.float64)
         nyquist = 0.5 * float(sample_rate)
+
+        def emit(track: PartialTrack, gain: float) -> None:
+            nonlocal y
+            y += self._oscillator(track, n, analysis_window, nyquist, gain, track.phase_out)
+            if voices is not None:
+                voices.append((track, gain))
+
         keep_tracks: list[PartialTrack] = []
         matched_track_indices = {ti for _, ti in matched}
 
@@ -3265,14 +3336,7 @@ class _TrackedPeakKernelRenderer:
                 birth_gain=gain,
             )
             cand.track_id = track.track_id
-            self._render_track(
-                y,
-                track,
-                n,
-                analysis_window,
-                nyquist,
-                gain,
-            )
+            emit(track, gain)
             track.age += 1
             keep_tracks.append(track)
 
@@ -3289,14 +3353,7 @@ class _TrackedPeakKernelRenderer:
                 birth_gain=gain,
             )
             cand.track_id = track.track_id
-            self._render_track(
-                y,
-                track,
-                n,
-                analysis_window,
-                nyquist,
-                gain,
-            )
+            emit(track, gain)
             track.age += 1
             keep_tracks.append(track)
 
@@ -3335,14 +3392,7 @@ class _TrackedPeakKernelRenderer:
             if can_render_miss:
                 # Missing tracks are not new births; their gain is controlled by
                 # death_decay and miss_count.
-                self._render_track(
-                    y,
-                    track,
-                    n,
-                    analysis_window,
-                    nyquist,
-                    1.0,
-                )
+                emit(track, 1.0)
             if can_render_miss or hold_identity:
                 track.age += 1
                 keep_tracks.append(track)
@@ -3427,6 +3477,8 @@ class IFSpectralPeakKernelResidualHybridProcessor(_TrackedPeakKernelRenderer):
         self.enable_gh = enable_gh
         self.gh: ResidualGH | None = None
         self.input_prefix = 0
+        self.preview = False
+        self.observations: list[PartialCandidate] = []
         self.residual_mix = float(residual_mix)
         self.residual_config = PeakKernelResidualConfig(
             band_limited=bool(enable_band_limited_residual),
@@ -3754,8 +3806,16 @@ class IFSpectralPeakKernelResidualHybridProcessor(_TrackedPeakKernelRenderer):
         self,
         frame: np.ndarray,
         ctx: FrameContext,
+        *,
+        pitch_ratio: float | None = None,
     ) -> PeakKernelFrameComponents:
-        """Return the three output branches and optional source partition."""
+        """Run one window with an optional linear ratio at its analysis center."""
+        if pitch_ratio is not None:
+            if self.pitch_control is not None:
+                raise ValueError("Cannot combine Auto with an external pitch_ratio")
+            if not np.isfinite(pitch_ratio) or pitch_ratio <= 0:
+                raise ValueError("pitch_ratio must be positive and finite")
+            self.pitch_ratio = float(pitch_ratio)
         if self.pitch_control is not None and ctx.channels != 1:
             raise ValueError("frame pitch control requires mono input")
         if (self.enable_gh and ctx.channels == 1 and ctx.sample_rate > 20000
@@ -3803,7 +3863,19 @@ class IFSpectralPeakKernelResidualHybridProcessor(_TrackedPeakKernelRenderer):
                 analysis_window=analysis_window,
                 ch=ch,
             )
+            # Auto's padded stream is real input. Only the detached file-head
+            # preview skips weak-peak recovery and the envelope corrections.
+            if not self.preview and ctx.valid_input_length == self.frame_size:
+                extra = self._resolved_peaks(
+                    candidates, encoded, X, ctx.sample_rate, ctx.frame_index, analysis_window, ch,
+                )
+                if extra:
+                    self._attach_envelope_gains(extra, self.prev_log_envelopes_by_channel[ch], ctx.sample_rate)
+                    candidates = sorted(candidates + extra, key=lambda c: c.f_src_hz)
+            self.observations = candidates
+            voices = []
             harmonic_shifted = self._advance_tracks_and_render(
+                voices=voices,
                 candidates=candidates,
                 ch=ch,
                 n=n,
@@ -3899,6 +3971,12 @@ class IFSpectralPeakKernelResidualHybridProcessor(_TrackedPeakKernelRenderer):
             )
             residual_out = texture_out + remaining_out
 
+            # Use the original harmonic frame for residual hole detection.
+            # Output-side phase and gain changes must not affect subtraction.
+            self.dynamics[ch].apply(
+                self, ch, ctx, frame[:, ch], n, analysis_window, encoded.magnitude,
+                candidates, voices, harmonic_shifted,
+            )
             harmonic_out[:, ch] = harmonic_shifted
             texture_out_all[:, ch] = texture_out
             remaining_out_all[:, ch] = remaining_out
@@ -3923,13 +4001,16 @@ class IFSpectralPeakKernelResidualHybridProcessor(_TrackedPeakKernelRenderer):
         self,
         frame: np.ndarray,
         ctx: FrameContext,
+        *,
+        pitch_ratio: float | None = None,
     ) -> tuple[np.ndarray, np.ndarray]:
         """Return the existing pre-window harmonic and residual output branches."""
-        components = self.process_frame_components(frame, ctx)
+        components = self.process_frame_components(frame, ctx, pitch_ratio=pitch_ratio)
         return components.harmonic_output, components.residual_output
 
-    def __call__(self, frame: np.ndarray, ctx: FrameContext) -> np.ndarray:
-        harmonic_out, residual_out = self.process_branches(frame, ctx)
+    def __call__(self, frame: np.ndarray, ctx: FrameContext, *,
+                 pitch_ratio: float | None = None) -> np.ndarray:
+        harmonic_out, residual_out = self.process_branches(frame, ctx, pitch_ratio=pitch_ratio)
         combined = harmonic_out + residual_out
         out = np.zeros_like(frame, dtype=np.float32)
         for ch in range(ctx.channels):
@@ -3945,6 +4026,7 @@ def _process_samples_peak_kernel_diagnostics(
     sample_rate: int,
     stft: STFTConfig,
     processor: IFSpectralPeakKernelResidualHybridProcessor,
+    ratio_at: Callable[[FrameContext], float | None],
 ) -> PeakKernelDiagnosticSignals:
     """WOLA-synthesize the main output plus source-side and output-side stems."""
     if not bool(processor.texture.enabled):
@@ -3988,7 +4070,7 @@ def _process_samples_peak_kernel_diagnostics(
             valid_input_length=valid_len,
             input_samples=chunk,
         )
-        components = processor.process_frame_components(frame_ana, ctx)
+        components = processor.process_frame_components(frame_ana, ctx, pitch_ratio=ratio_at(ctx))
         expected_shape = frame_in.shape
         component_frames = (
             components.harmonic_output,
@@ -4149,8 +4231,9 @@ def _file_start_blend(stft: STFTConfig, length: int) -> np.ndarray:
 def render(
     samples: np.ndarray,
     sample_rate: int,
-    cents: float,
+    cents: float = 0.0,
     *,
+    pitch_ratio: float | Callable[[float], float] | None = None,
     frame_size: int = 2048,
     analysis_hop: int = 512,
     analysis_window_type: str = "hann",
@@ -4160,7 +4243,13 @@ def render(
     enable_gh: bool = True,
     limit_frame_peak: bool = False,
 ) -> np.ndarray | PeakKernelDiagnosticSignals:
-    """Render fixed cents, optionally returning the branch signals for regression tests."""
+    """Render fixed cents or a linear pitch ratio, optionally with branch signals.
+
+    Ratio curves are pure functions of seconds at analysis centers. The short
+    file-head preview can query the same time as the main stream.
+    """
+    if pitch_ratio is not None and cents != 0:
+        raise ValueError("Choose cents or pitch_ratio")
     stft = STFTConfig(frame_size, analysis_hop, analysis_hop, analysis_window_type, synthesis_window_type)
     normalized = _normalize_samples(samples)
     processor = make_processor(
@@ -4169,12 +4258,25 @@ def render(
         enable_harmonic_texture_partition=True,
     )
     diagnostics = bool(diagnostic_source_partition or diagnostic_output_branches)
-    def run(x, proc):
-        if diagnostics:
-            return _process_samples_peak_kernel_diagnostics(x, sample_rate, stft, proc)
-        return process_samples(x, sample_rate, stft, proc)
-
     blend = _file_start_blend(stft, len(normalized))
+
+    def run(x, proc):
+        def ratio_at(ctx: FrameContext) -> float | None:
+            if not callable(pitch_ratio):
+                return pitch_ratio
+            center = ctx.analysis_offset - proc.input_prefix + frame_size // 2
+            sample = max(0, min(center, len(normalized) - 1))
+            return float(pitch_ratio(sample / sample_rate))
+
+        def step(frame, ctx):
+            if proc.preview and ctx.analysis_offset - proc.input_prefix >= len(blend):
+                return np.zeros_like(frame)
+            return proc(frame, ctx, pitch_ratio=ratio_at(ctx))
+
+        if diagnostics:
+            return _process_samples_peak_kernel_diagnostics(x, sample_rate, stft, proc, ratio_at)
+        return process_samples(x, sample_rate, stft, step)
+
     if not blend.size:
         return run(normalized, processor)
 
@@ -4184,6 +4286,7 @@ def render(
     needed = ((len(blend) - 1) // hop) * hop + stft.frame_size
     preview_processor = deepcopy(processor)
     preview_processor.input_prefix = prefix
+    preview_processor.preview = True
     preview = run(np.pad(normalized[:needed], ((prefix, 0), (0, 0))), preview_processor)
     main = run(normalized, processor)
 
