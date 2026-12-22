@@ -8,6 +8,7 @@ import math
 
 import numpy as np
 
+from . import _stream
 from ._boundary import Boundary
 from ._hybrid import make_processor
 from ._stft import FrameContext, STFTConfig, process_samples
@@ -70,6 +71,11 @@ def auto_tune(samples: np.ndarray, sample_rate: int, *, key: str = "C",
     control = NoteCorrection(key, scale, strength, retune_ms, analysis_hop / sample_rate)
     if not x.size or strength == 0:
         return x.copy()
+    if (sample_rate in _stream.RATES and (frame_size, analysis_hop) == (2048, 512)
+            and analysis_window == "hann" and synthesis_window in (None, "hann")
+            and harmonic_texture and texture_mix == 1.0 and not limit_frame_peak and enable_gh):
+        y = _stream.render(x.reshape(-1), sample_rate, control=control)
+        return y.astype(np.float32).reshape(x.shape)
     stft = STFTConfig(frame_size, analysis_hop, analysis_hop, analysis_window, synthesis_window)
     renderer = make_processor(
         stft, cents=0, enable_harmonic_texture=harmonic_texture,

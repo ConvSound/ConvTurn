@@ -10,7 +10,7 @@ real-time plug-in, a source separator or a polyphonic pitch editor.
 
 ## Listen
 
-Two singers perform *Row, Row, Row Your Boat* a cappella. ConvTurn 0.2.0
+Two singers perform *Row, Row, Row Your Boat* a cappella. ConvTurn 0.3.0
 processed the same dry take in both modes for each singer.
 **Pitch** raises it by one semitone.
 **Auto** corrects it toward the nearest chromatic note at full strength
@@ -22,8 +22,8 @@ with 80 ms smoothing.
 | F2 · Soprano · 14.94 s | [Dry](examples/audio/female.wav) | [+1](examples/audio/female-plus1.wav) | [Auto](examples/audio/female-auto.wav) |
 
 All six files are mono 44.1 kHz PCM16 WAVs. No gain adjustment was applied.
-Relative to the input, whole-file RMS changes by −0.63 dB (Pitch) and
-−0.59 dB (Auto) for M3, and −0.13 dB in both modes for F2.
+Relative to the input, whole-file RMS changes by −0.41 dB (Pitch) and
+−0.29 dB (Auto) for M3, and −0.10 dB in both modes for F2.
 Match playback levels when comparing timbre.
 
 The recordings come from [VocalSet 1.2](https://doi.org/10.5281/zenodo.1442513)
@@ -88,6 +88,11 @@ and hop at higher sample rates so low harmonics remain resolvable:
 | Above 48 through 72 kHz | 3072 | 768 |
 | Above 72 through 96 kHz, including 88.2 kHz | 4096 | 1024 |
 
+At **44.1 and 48 kHz**, Auto and small fixed shifts use the new grouped
+harmonic renderer. For Pitch, the range is a frequency ratio of 0.8–1.2
+(about −3.86 to +3.16 semitones). Larger fixed shifts and all other sample
+rates retain the 0.2.0 renderer. Input audio stays at its original sample rate.
+
 | Control | Behavior |
 | --- | --- |
 | `pitch_shift(..., semitones)` | −12 to +12. Positive raises pitch. Zero still runs analysis and resynthesis. Small shifts are the main target. |
@@ -100,6 +105,8 @@ and hop at higher sample rates so low harmonics remain resolvable:
 Run the [rendering script](examples/render.py) from the repository root
 to regenerate the four processed WAVs. It checks for clipping before
 writing each PCM16 file. The output directory must not already exist.
+The script rounds the internal mix directly to PCM16. Going through the
+public float32 array first can change a few samples by one PCM step.
 
 ```sh
 python examples/render.py renders
@@ -139,20 +146,30 @@ The bundled demos were rendered with these versions.
    When several fade together, the renderer limits their output levels
    while keeping their tracks available for the next frame. A cepstral
    envelope guides formant-aware amplitude remapping.
-4. **Recombine the sound.** The oscillators synthesize partials directly
+4. **Shift harmonic groups.** Where the spectrum supports a regular spacing,
+   the new renderer moves neighboring harmonics together. It carries phase
+   across changes in spacing and estimates the level at each destination
+   from nearby harmonics. For widely spaced harmonics, a local quadratic
+   fit to log levels avoids an abrupt slope change near zero shift. The
+   gain adjustment is limited to ±6 dB.
+5. **Recombine the sound.** The oscillators synthesize partials directly
    in the time domain. The renderer shifts nearby spectral texture with
    each partial and remaps the remaining residual by frequency band.
    Local gradient-heap (GH) phase reconstruction acts on this residual
    around attacks and on selected steady high-frequency carriers. At
    20 kHz or below, the residual uses instantaneous frequency alone.
+   The grouped renderer also follows periodic changes in high-band energy.
    Weighted overlap-add combines the frames. When Auto loses a usable
-   note, it returns to the dry signal while tracking continues. It can
-   adjust phase in the overlap to reduce cancellation at both transitions.
+   note, it returns to the dry signal while tracking continues. Auto can
+   adjust the phase and level of overlapping frames at both transitions.
 
 Large shifts, rapid note changes and ambiguous voicing can produce artifacts
-or wrong note choices. Brief level dips can still occur as Auto switches
-between dry and corrected audio. End-to-end latency also depends on window
-buffering and processing time.
+or wrong note choices. Some downward shifts can leave energy near
+the original pitch. Brief level dips can still occur at Auto transitions.
+The grouped renderer can require 5,632 input samples before the first
+output block (about 117 ms at 48 kHz or 128 ms at 44.1 kHz), excluding
+computation and device latency.
+The Python API processes complete clips offline.
 
 ## Acknowledgements
 
@@ -169,7 +186,7 @@ acknowledgement is appreciated, not required. See [CITATION.cff](CITATION.cff)
 and record the version used. For example:
 
 > Zeng Cheng. ConvTurn: IF-domain pitch shifting and scale correction for solo
-> vocals. Version 0.2.0, ConvSound Studio, 2026. Software.
+> vocals. Version 0.3.0, ConvSound Studio, 2026. Software.
 
 ## Licensing and contributions
 

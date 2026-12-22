@@ -3478,6 +3478,7 @@ class IFSpectralPeakKernelResidualHybridProcessor(_TrackedPeakKernelRenderer):
         self.gh: ResidualGH | None = None
         self.input_prefix = 0
         self.preview = False
+        self.vocal = None
         self.observations: list[PartialCandidate] = []
         self.residual_mix = float(residual_mix)
         self.residual_config = PeakKernelResidualConfig(
@@ -3855,6 +3856,8 @@ class IFSpectralPeakKernelResidualHybridProcessor(_TrackedPeakKernelRenderer):
             self.vocoder._ensure_state(ctx.channels, X.shape[0])
             encoded = self.vocoder.encode(X, ctx.sample_rate, ch, ctx.frame_index)
 
+            if self.vocal is not None:
+                self.vocal.layer.read_peaks(encoded)
             candidates = self._find_candidates(
                 encoded=encoded,
                 spectrum=X,

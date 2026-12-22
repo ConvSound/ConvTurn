@@ -7,10 +7,10 @@ from numbers import Integral, Real
 
 import numpy as np
 
-from . import _auto, _hybrid
+from . import _auto, _hybrid, _stream
 
 __all__ = ["pitch_shift", "auto_tune"]
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 
 def _analysis_geometry(sample_rate: int) -> tuple[int, int]:
@@ -45,6 +45,10 @@ def pitch_shift(samples: np.ndarray, sample_rate: int, semitones: float) -> np.n
         raise ValueError("semitones must be between -12 and 12")
     if not x.size:
         return x.copy()
+    ratio = _hybrid.cents_to_ratio(100.0 * float(semitones))
+    if sample_rate in _stream.RATES and .8 <= ratio <= 1.2:
+        y = _stream.render(x.reshape(-1), int(sample_rate), pitch_ratio=ratio)
+        return y.astype(np.float32).reshape(x.shape)
     size, hop = _analysis_geometry(sample_rate)
     return _hybrid.render(
         x, int(sample_rate), 100.0 * float(semitones), frame_size=size, analysis_hop=hop
