@@ -1,12 +1,13 @@
 # ConvTurn
 
 **Pitch shifting and automatic note correction for a single vocal line.**
-ConvTurn is an offline Python processor from ConvSound Studio. Use **Pitch**
-for a fixed interval, including fractional semitones, or **Auto** to pull
-detected notes toward a chromatic, major or natural minor scale.
+ConvTurn is a Python processor from ConvSound Studio for isolated,
+monophonic vocals. Use **Pitch** for a fixed interval, including fractional
+semitones, or **Auto** to pull detected notes toward a chromatic, major
+or natural minor scale.
 
-This is an early release for isolated, monophonic vocals. It is not a
-real-time plug-in, a source separator or a polyphonic pitch editor.
+The current release processes audio offline. We plan to adapt the same
+engine for real-time pitch shifting.
 
 ## Listen
 
@@ -166,9 +167,6 @@ The bundled demos were rendered with these versions.
 Large shifts, rapid note changes and ambiguous voicing can produce artifacts
 or wrong note choices. Some downward shifts can leave energy near
 the original pitch. Brief level dips can still occur at Auto transitions.
-The grouped renderer can require 5,632 input samples before the first
-output block (about 117 ms at 48 kHz or 128 ms at 44.1 kHz), excluding
-computation and device latency.
 The Python API processes complete clips offline.
 
 ## Acknowledgements
