@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "convturn"
 dynamic = ["version"]
 description = "Pitch shifting and automatic pitch correction for solo vocals, in clips or 48 kHz streams"
-readme = "README.md"
+readme = "src/README.md"
 authors = [{name = "Zeng Cheng", email = "zengcheng_cn@outlook.com"}]
 requires-python = ">=3.11"
 license = "GPL-3.0-only"

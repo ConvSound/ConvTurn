@@ -1,50 +1,100 @@
 # ConvTurn RT · VST3 preview
 
-Use a **mono track in a 48 kHz session** on an Apple Silicon Mac. At other
-positive sample rates, the plug-in passes the dry signal through the same
-delay. Stereo buses are unsupported.
+Use a **mono track in a 48 kHz session**. At other positive sample rates,
+the plug-in passes the dry signal through the same delay. Stereo buses are
+unsupported.
 
 ![ConvTurn RT in Manual mode, raising the voice by one semitone](images/vst3.png)
 
 ## Build the plug-in
 
-Use macOS 13 or later, Apple Clang with the macOS SDK, CMake 3.25 or later,
-Ninja and Git. The native editor uses AppKit. The build needs no Python
-interpreter or audio device.
+Build on the target OS with CMake 3.25 or later and Git. The macOS build
+uses Apple Accelerate and an AppKit editor written in Objective-C++.
+Windows and Linux use the portable C++20 backend and a
+[VSTGUI editor](../plugins/vst3/editor/vstgui/Snapshots/0A8AAEE2205E4374B9DE919C5E771457_snapshot_2.0x.png).
+Both editors use the same VST3 controller, parameter IDs and saved state.
 
-From the repository root, fetch the [Steinberg VST3 SDK](https://github.com/steinbergmedia/vst3sdk/tree/v3.8.1_build_84)
-once into a new directory. The helper checks the pinned revision and fetches
-the four submodules used by these targets.
+| Target | Toolchain | Verification |
+| --- | --- | --- |
+| macOS 13+ | Apple Clang, macOS SDK, Ninja | Universal build (arm64 and x86_64), host checks on Apple Silicon |
+| Windows x64 | Visual Studio 2022 with Desktop development with C++ | Native plug-in build and host testing pending |
+| Linux x86_64 | GCC 13+, Ninja, pkg-config | Native plug-in build and host testing pending |
+
+On Linux, the default editor requires a host that supports X11 embedding.
+Install the [SDK development packages](https://steinbergmedia.github.io/vst3_dev_portal/pages/Getting+Started/How+to+setup+my+system.html#for-linux)
+for X11, XCB, keyboard input, fonts, Cairo, GTKmm and SQLite. Even for X11,
+VSTGUI checks for Wayland headers, protocols and `wayland-scanner` at build time
+(`libwayland-dev`, `wayland-protocols` and `libwayland-bin` on Ubuntu).
+
+From the repository root, fetch the [pinned Steinberg SDK](https://github.com/steinbergmedia/vst3sdk/tree/v3.8.1_build_84)
+once. The helper verifies the SDK commit before fetching its submodules.
 
 ```sh
-sh plugins/vst3/fetch-sdk.sh build/vst3/vst3sdk
-cmake -S . -B build/vst3 -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_OSX_ARCHITECTURES=arm64 -DCT_PLUGIN=ON
-cmake --build build/vst3 --target ConvTurnRT
+cmake -P plugins/vst3/fetch-sdk.cmake build/vst3/vst3sdk
 ```
 
-With an existing checkout, skip the first command and add
-`-DCT_SDK=/path/to/vst3sdk` to the configure command. The checkout must include
-`base`, `cmake`, `pluginterfaces` and `public.sdk`. Configure with
-`-DCT_EDITOR=OFF` to use only the host's generic parameter controls.
+For an existing SDK, skip the fetch and pass `-DCT_SDK=/path/to/vst3sdk`
+at configure time. The macOS default and builds with host-provided controls
+only (`-DCT_EDITOR=OFF`) need just `base`, `cmake`, `pluginterfaces` and
+`public.sdk`. For the VSTGUI editor, also initialize `vstgui4` if missing
+by running `git submodule update --init --depth 1 -- vstgui4` in the SDK
+directory.
 
-The build creates `build/vst3/VST3/Release/ConvTurnRT.vst3` and signs it
-ad hoc for local use. It leaves your plug-in folders unchanged. To load the
-effect, point your host at the build output or copy the complete bundle to
-`~/Library/Audio/Plug-Ins/VST3/` and rescan. Keep only one copy in the host's
-search paths. Look for **ConvTurn RT** under **ConvSound**.
+### macOS and Linux
 
-### Try the editor without a DAW
-
-With the native editor enabled, you can load the plug-in's actual view in a
-silent preview app. Keep the app beside the build's `VST3` folder.
+Run the commands from the repository root. Keep `build` set to the directory
+you want to load, preview and test.
 
 ```sh
-cmake --build build/vst3 --target ct_editor_host
-open "build/vst3/ConvTurn Preview.app"
+build=build/vst3
+cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCT_PLUGIN=ON
+cmake --build "$build" --target ConvTurnRT
+```
+
+macOS builds for the current architecture by default. To include both
+Apple Silicon and Intel, add `'-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64'`
+when configuring. The build signs the bundle ad hoc for local use.
+
+To try the portable DSP and VSTGUI editor together on macOS, use a separate
+build directory with the same SDK checkout.
+
+```sh
+build=build/vst3-portable
+cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCT_PLUGIN=ON \
+  -DCT_PORTABLE=ON -DCT_SDK=build/vst3/vst3sdk
+cmake --build "$build" --target ConvTurnRT
+```
+
+### Windows
+
+```powershell
+$build = "build/vst3"
+cmake -S . -B "$build" -G "Visual Studio 17 2022" -A x64 -DCT_PLUGIN=ON
+cmake --build "$build" --config Release --target ConvTurnRT
+```
+
+### Load the plug-in
+
+The plug-in is at `VST3/Release/ConvTurnRT.vst3` inside the selected build
+directory. Point the host at the build output or copy
+the entire bundle to your VST3 folder, then rescan. Keep only one copy in
+the host's search paths. Look for **ConvTurn RT** under **ConvSound**.
+
+### Try the editor without a DAW on macOS
+
+With the editor enabled (the default), the macOS preview app loads the
+selected plug-in in a silent host. Keep the app beside its `VST3` folder.
+
+```sh
+cmake --build "$build" --target ct_editor_host
+open "$build/ConvTurn Preview.app"
 ```
 
 ## Controls
+
+The host exposes three automation parameters. **Pitch** sets the manual
+shift, **Auto** selects Manual, Singing or Speech, and **Bypass** switches
+to the delayed input.
 
 - **Manual** shifts pitch from 0.8× to 1.2× (about −3.86 to +3.16 semitones).
   Type a value in the readout or drag the dial vertically. Hold Shift to
@@ -57,6 +107,10 @@ open "build/vst3/ConvTurn Preview.app"
   Resetting Pitch to zero preserves any accumulated phase displacement.
 - The bottom-right button switches between light and dark appearances for
   the current editor. The project stores Pitch, Auto and Bypass.
+
+Use Tab and Shift+Tab to move between controls. The AppKit editor exposes
+individual controls to VoiceOver. With the VSTGUI editor, use the host's
+parameter list for screen reader access to Pitch, Auto and Bypass.
 
 ## Timing and automation
 
@@ -82,10 +136,16 @@ loaded bundle against the C++ engine. The host checks automation, bypass,
 state recall, timing and sample accuracy using generated input.
 
 ```sh
-cmake --build build/vst3 --target validator ct_vst_host
-bundle=build/vst3/VST3/Release/ConvTurnRT.vst3
-build/vst3/bin/Release/validator -e "$bundle"
-build/vst3/bin/Release/ct_vst_host "$bundle"
+cmake --build "$build" --config Release --target validator ct_vst_host
+"$build/bin/Release/validator" -e "$build/VST3/Release/ConvTurnRT.vst3"
+"$build/bin/Release/ct_vst_host" "$build/VST3/Release/ConvTurnRT.vst3"
+```
+
+In PowerShell, replace the last two commands with
+
+```powershell
+& "$build/bin/Release/validator.exe" -e "$build/VST3/Release/ConvTurnRT.vst3"
+& "$build/bin/Release/ct_vst_host.exe" "$build/VST3/Release/ConvTurnRT.vst3"
 ```
 
 `peakError` compares the delayed output with the native reference.
@@ -96,7 +156,7 @@ To check the two [bundled recordings](../examples/audio/ATTRIBUTION.md)
 in memory, use a Python environment with NumPy and SciPy.
 
 ```sh
-python plugins/vst3/check_voices.py build/vst3
+python plugins/vst3/check_voices.py "$build"
 ```
 
 ## Credits
@@ -105,3 +165,5 @@ VST is a trademark of Steinberg Media Technologies GmbH. The plug-in and
 preview app include the [SDK's MIT license](https://github.com/steinbergmedia/vst3sdk/blob/v3.8.1_build_84/LICENSE.txt)
 in their resources alongside the [ConvTurn license](../LICENSE) and
 [brand information](../TRADEMARKS.md).
+The VSTGUI build also includes the [VSTGUI license](https://github.com/steinbergmedia/vstgui/blob/5db272256172557818b6158cf0bb2c4410bddb25/LICENSE)
+and third-party notices.

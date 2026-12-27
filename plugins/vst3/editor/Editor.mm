@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "Panel.hpp"
 #include "pluginterfaces/vst/ivstplugview.h"
-#include <algorithm>
-#include <cmath>
 #include <cstring>
 
 namespace ctplugin {
@@ -73,48 +71,10 @@ class PanelView final : public EditorView, public IParameterFinder {
     ConvSoundTurnPanel* __strong panel_ = nil;
 };
 
-IPlugView* NativeController::createView(FIDString name) {
+IPlugView* PLUGIN_API NativeController::createView(FIDString name) {
     return name && !std::strcmp(name, ViewType::kEditor) ? new PanelView(this) : nullptr;
 }
-void NativeController::editorAttached(EditorView* view) {
-    views_.push_back(static_cast<PanelView*>(view));
-}
-void NativeController::editorRemoved(EditorView* view) {
-    std::erase(views_, view);
-}
-tresult NativeController::setParamNormalized(ParamID id, ParamValue value) {
-    if (!std::isfinite(value)) return kInvalidArgument;
-    const auto previous = getParamNormalized(id);
-    const auto result = EditController::setParamNormalized(id, value);
-    if (result == kResultOk && previous != getParamNormalized(id))
-        for (auto* view : views_)
-            view->refresh();
-    return result;
-}
-void NativeController::toggleAppearance() {
-    dark_ = !dark_;
-    for (auto* view : views_)
-        view->refresh();
-}
-tresult NativeController::notify(IMessage* message) {
-    if (!message || !message->getMessageID()) return kInvalidArgument;
-    if (std::strcmp(message->getMessageID(), rateMessage)) return EditController::notify(message);
-    double hz{};
-    auto* attrs = message->getAttributes();
-    if (!attrs || attrs->getFloat(rateKey, hz) != kResultTrue || !std::isfinite(hz) || hz <= 0.)
-        return kInvalidArgument;
-    rate_ = hz;
-    for (auto* view : views_)
-        view->refresh();
-    return kResultTrue;
-}
-tresult NativeController::disconnect(IConnectionPoint* peer) {
-    const auto result = EditController::disconnect(peer);
-    if (result == kResultTrue) {
-        rate_ = 0.;
-        for (auto* view : views_)
-            view->refresh();
-    }
-    return result;
+void NativeController::refreshView(EditorView* view) {
+    static_cast<PanelView*>(view)->refresh();
 }
 } // namespace ctplugin

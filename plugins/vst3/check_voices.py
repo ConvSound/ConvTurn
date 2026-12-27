@@ -5,6 +5,7 @@
 import argparse
 from pathlib import Path
 import subprocess
+import sys
 
 import numpy as np
 from scipy.io import wavfile
@@ -16,6 +17,8 @@ def main():
     parser.add_argument("build", type=Path, help="CMake Release build directory")
     args = parser.parse_args()
     host = args.build / "bin" / "Release" / "ct_vst_host"
+    if sys.platform == "win32":
+        host = host.with_suffix(".exe")
     plugin = args.build / "VST3" / "Release" / "ConvTurnRT.vst3"
     audio = Path(__file__).resolve().parents[2] / "examples" / "audio"
     for name in ("male.wav", "female.wav"):

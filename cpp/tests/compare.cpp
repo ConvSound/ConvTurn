@@ -4,9 +4,17 @@
 #include <convturn/Engine.hpp>
 #include <array>
 #include <cstdio>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 #include <cstdlib>
 
 int main(int argc, char** argv) {
+#ifdef _WIN32
+    if (_setmode(_fileno(stdin), _O_BINARY) == -1 || _setmode(_fileno(stdout), _O_BINARY) == -1)
+        return 1;
+#endif
     using namespace convturn;
     if (argc != 6) return 2;
     const auto mode = static_cast<Mode>(std::atoi(argv[1]));

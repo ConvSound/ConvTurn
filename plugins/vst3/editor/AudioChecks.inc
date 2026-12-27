@@ -71,15 +71,20 @@ void testConnected(NSView* root, const VST3::Hosting::Module::Ptr& module, HostA
         data.inputParameterChanges = &changes;
         verify(proc->process(data) == kResultTrue, "connected audio processing");
     };
-    auto status = [&](NSString* wanted) {
-        auto button = control(root, @"ct.bypass");
-        verify([button.accessibilityValueDescription isEqualToString:wanted],
+    auto status = [&](bool isActive, bool bypassed) {
+        verify(active(snapshot(root)) == isActive &&
+                   (ctl.getParamNormalized(Bypass) >= .5) == bypassed,
                "status disagrees with rate or bypass");
+#ifdef CT_APPKIT_EDITOR
+        NSString* wanted = bypassed ? @"Bypassed" : isActive ? @"Active" : @"Dry only";
+        verify([control(root, @"ct.bypass").accessibilityValueDescription isEqualToString:wanted],
+               "accessible rate and bypass status");
+#endif
     };
 
     for (double rate : {44100., 96000.}) {
         configure(rate);
-        status(@"Dry only");
+        status(false, false);
         if (rate == 44100.) capture(root, directory, @"dry-only", 1);
         Block samples{}, output{}, zero{};
         samples[15] = .8;
@@ -91,12 +96,12 @@ void testConnected(NSView* root, const VST3::Hosting::Module::Ptr& module, HostA
     }
     std::puts("SDK connection=pass sampleRateNotification=pass 44100=delayedDry 96000=delayedDry");
     configure(sr);
-    status(@"Active");
+    status(true, false);
     MemoryStream initial, saved;
     verify(component->getState(&initial) == kResultTrue, "default state");
     sync(initial);
     int before = handler.gestures;
-    click(root, @"ct.plus");
+    click(root, Hit::plus);
     const double plus = ctl.plainParamToNormalized(Pitch, 1.);
     verify(handler.pending[Pitch] && closeEnough(handler.values[Pitch], plus), "UI did not queue pitch");
 
@@ -111,28 +116,28 @@ void testConnected(NSView* root, const VST3::Hosting::Module::Ptr& module, HostA
     for (int n = 0; n < frames; ++n) {
         switch (n) {
         case 112:
-            click(root, @"ct.bypass");
-            status(@"Bypassed");
+            click(root, Hit::bypass);
+            status(false, true);
             break;
         case 128:
-            click(root, @"ct.bypass");
-            status(@"Active");
+            click(root, Hit::bypass);
+            status(true, false);
             break;
         case 151:
-            click(root, @"ct.singing");
+            click(root, Hit::singing);
             break;
         case 215:
-            click(root, @"ct.speech");
+            click(root, Hit::speech);
             break;
         case 279:
-            click(root, @"ct.bypass");
+            click(root, Hit::bypass);
             break;
         case 305:
             hostSet(Pitch, ctl.plainParamToNormalized(Pitch, -1.));
             break;
         case 320:
-            click(root, @"ct.manual");
-            click(root, @"ct.bypass");
+            click(root, Hit::manual);
+            click(root, Hit::bypass);
             break;
         case 400:
             hostSet(Auto, .5);
@@ -195,12 +200,13 @@ void testConnected(NSView* root, const VST3::Hosting::Module::Ptr& module, HostA
     rewind(saved);
     verify(component->setState(&saved) == kResultTrue, "processor restore");
     sync(saved);
-    verify(closeEnough([control(root, @"ct.pitch").accessibilityValue doubleValue], 1.) &&
-               !control(root, @"ct.pitch").enabled &&
-               [control(root, @"ct.speech").accessibilityValue boolValue] &&
-               [control(root, @"ct.bypass").accessibilityValue boolValue],
+    verify(closeEnough(ctl.getParamNormalized(Pitch), plus) && modeShown(snapshot(root), 2) &&
+               ctl.getParamNormalized(Bypass) == 1.,
            "editor did not restore component");
-    status(@"Bypassed");
+#ifdef CT_APPKIT_EDITOR
+    verify(accessibleState(root, 1., 2, true), "restored accessibility state");
+#endif
+    status(false, true);
     MemoryStream invalid(saved.getData(), saved.getSize() - 1);
     verify(ctl.setComponentState(&invalid) != kResultTrue && ctl.getParamNormalized(Auto) == 1. &&
                ctl.getParamNormalized(Bypass) == 1. && closeEnough(ctl.getParamNormalized(Pitch), plus),

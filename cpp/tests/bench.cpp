@@ -8,10 +8,17 @@
 #include <cstdlib>
 #include <vector>
 #include <string>
+#include <cstdint>
+#if defined(__APPLE__)
 #include <pthread.h>
 #include <dlfcn.h>
-#include <cstdint>
+#endif
+#if defined(_WIN32)
+#define NOMINMAX
+#include <windows.h>
+#else
 #include <time.h>
+#endif
 using namespace convturn;
 namespace {
 // Test program only. No TLS access or allocations inside the logger.
@@ -19,6 +26,7 @@ namespace {
 static bool monitor = false;
 static size_t events = 0, allocations = 0, deallocations = 0;
 struct Audit {
+#if defined(__APPLE__)
     using Logger = void (*)(uint32_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uint32_t);
     Logger* hook = nullptr;
     static inline pthread_t owner{};
@@ -46,7 +54,23 @@ struct Audit {
     ~Audit() {
         if (hook) *hook = nullptr;
     }
+#else
+    bool start() { return false; } // malloc_logger is macOS-specific.
+#endif
 };
+
+uint64_t threadNs() {
+#if defined(_WIN32)
+    FILETIME created, exited, kernel, user;
+    if (!GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) std::abort();
+    auto ticks = [](FILETIME t) { return (uint64_t(t.dwHighDateTime) << 32) | t.dwLowDateTime; };
+    return (ticks(kernel) + ticks(user)) * 100;
+#else
+    timespec t{};
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t) != 0) std::abort();
+    return uint64_t(t.tv_sec) * 1000000000 + t.tv_nsec;
+#endif
+}
 using Timer = std::chrono::steady_clock;
 struct Sample {
     double ms, cpu;
@@ -69,14 +93,14 @@ struct Run {
     void tick(Engine& p, const double* x, const double* r, Mode mode, bool bypass = false,
               bool doReset = false) {
         double y[H];
-        auto cpu0 = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
+        auto cpu0 = threadNs();
         monitor = audit;
         auto begin = Timer::now();
         if (doReset) p.reset();
         bool ok = p.process(x, y, r, mode, bypass);
         auto end = Timer::now();
         monitor = false;
-        auto cpu1 = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
+        auto cpu1 = threadNs();
         if (!ok) std::abort();
         double dt = std::chrono::duration<double, std::milli>(end - begin).count();
         const auto& d = p.diagnostics();

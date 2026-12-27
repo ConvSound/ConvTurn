@@ -76,11 +76,15 @@ $$
 h = V M^{*} (M V M^{*} + 0.015 I)^{-1} b.
 $$
 
+The model uses 19 frequency offsets at each of 33 harmonic orders. The 50
+observations alone cannot uniquely determine all 627 coefficients. The
+measured power and the prior guide the estimate.
+
 Real audio gives conjugate frequency pairs. After removing a common phase from
 each model column, even and odd combinations decouple the equations into two
-real systems of size 25. All 627 components are recovered. The estimator
-removes their contribution from the measured carriers before adding the
-time-varying sidebands back to the lowest eight orders.
+real systems of size 25. The estimator subtracts the estimated sideband
+contribution from the measured carriers before adding the time-varying
+sidebands back to the lowest eight orders.
 
 ## Moving pitch while retaining vocal color
 

@@ -67,8 +67,7 @@ void testConcurrent(NSView* root, const VST3::Hosting::Module::Ptr& module, Host
         }
         points.push_back(std::move(q));
     }
-    auto rep = [root bitmapImageRepForCachingDisplayInRect:root.bounds];
-    verify(rep != nil, "bitmap for concurrent redraw");
+    auto rep = bitmap(root);
     auto context = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
     verify(context != nil, "context for concurrent redraw");
     std::atomic<int> progress{0};
@@ -116,13 +115,15 @@ void testConcurrent(NSView* root, const VST3::Hosting::Module::Ptr& module, Host
             if (i > last) {
                 for (ParamID id = 0; id < count; ++id)
                     ui &= ctl.setParamNormalized(id, values[i][id]) == kResultTrue;
-                auto knob = control(root, @"ct.pitch");
-                ui &= closeEnough([knob.accessibilityValue doubleValue],
-                                  ctl.normalizedParamToPlain(Pitch, values[i][Pitch]));
-                ui &= (knob.enabled == (values[i][Auto] == 0.));
-                ui &= ([control(root, @"ct.bypass").accessibilityValue boolValue] ==
-                       (values[i][Bypass] == 1.));
-                [root displayRectIgnoringOpacity:root.bounds inContext:context];
+                for (ParamID id = 0; id < count; ++id)
+                    ui &= closeEnough(ctl.getParamNormalized(id), values[i][id]);
+#ifdef CT_APPKIT_EDITOR
+                ui &= accessibleState(root, ctl.normalizedParamToPlain(Pitch, values[i][Pitch]),
+                                      int(2 * values[i][Auto]), values[i][Bypass] == 1.);
+#endif
+                [root displayIfNeeded];
+                [CATransaction flush];
+                drawFrame(root, context);
                 last = i;
                 ++drawn;
             }
@@ -133,6 +134,11 @@ void testConcurrent(NSView* root, const VST3::Hosting::Module::Ptr& module, Host
     probe.close();
     verify(success && progress == N && component->setActive(false) == kResultTrue, "worker processing");
     verify(ui && handler.gestures == before && drawn >= 20, "concurrent UI playback");
+    for (ParamID id = 0; id < count; ++id)
+        verify(ctl.setParamNormalized(id, values.back()[id]) == kResultTrue, "last automation");
+    auto finalImage = snapshot(root);
+    verify(modeShown(finalImage, int(2 * values.back()[Auto])) &&
+               active(finalImage) == !values.back()[Bypass], "final UI state");
     verify(p->disconnect() && c->disconnect() && component->terminate() == kResultTrue,
            "concurrent teardown");
     convturn::Engine reference;

@@ -1,16 +1,30 @@
 cmake_minimum_required(VERSION 3.25)
-option(CT_PLUGIN "Build the macOS VST3 plug-in" OFF)
+option(CT_PORTABLE "Use portable DSP and VSTGUI even on macOS" OFF)
+option(CT_PLUGIN "Build the VST3 plug-in" OFF)
 option(CT_TESTS "Build the native checks and benchmark" OFF)
 option(CT_EXAMPLES "Build the C++ streaming example" OFF)
 
-if(CT_PLUGIN AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+if(CT_PLUGIN AND CMAKE_HOST_APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET
+   AND (NOT CMAKE_SYSTEM_NAME OR CMAKE_SYSTEM_NAME STREQUAL "Darwin"))
     set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "macOS deployment target")
 endif()
 project(ConvTurn VERSION 0.9.0 LANGUAGES CXX)
 
-if(NOT APPLE)
-    message(FATAL_ERROR "The native engine requires Apple Accelerate. The Python package builds separately with pip.")
+# Select by target system, including when cross-compiling from a Mac.
+set(ct_native_mac OFF)
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT CT_PORTABLE)
+    set(ct_native_mac ON)
 endif()
+
+# Preserve NaN/Inf checks and the order of reductions, including in hosts
+# built in the SDK's directory scope (which can enable fast math).
+function(ct_precise_math target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /fp:precise /utf-8)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(${target} PRIVATE -fno-fast-math -ffp-contract=off)
+    endif()
+endfunction()
 
 add_library(convturn STATIC
     cpp/src/engine.cpp
@@ -21,11 +35,22 @@ add_library(convturn STATIC
 add_library(ConvTurn::convturn ALIAS convturn)
 set_target_properties(convturn PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_EXTENSIONS OFF)
 target_compile_features(convturn PUBLIC cxx_std_20)
-target_compile_options(convturn PRIVATE -Wall -Wextra -fno-fast-math)
+if(ct_native_mac)
+    target_compile_definitions(convturn PRIVATE CT_USE_ACCELERATE=1)
+    target_link_libraries(convturn PRIVATE "-framework Accelerate")
+    # Keep the original Apple Clang contraction policy for this DSP path.
+    target_compile_options(convturn PRIVATE -fno-fast-math)
+else()
+    ct_precise_math(convturn)
+endif()
+if(MSVC)
+    target_compile_options(convturn PRIVATE /W4)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(convturn PRIVATE -Wall -Wextra)
+endif()
 target_include_directories(convturn PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/cpp/include>
     $<INSTALL_INTERFACE:include>)
-target_link_libraries(convturn PRIVATE "-framework Accelerate")
 
 if(PROJECT_IS_TOP_LEVEL)
     include(CMakePackageConfigHelpers)
@@ -51,6 +76,9 @@ if(CT_TESTS)
 endif()
 
 if(CT_PLUGIN)
-    enable_language(C OBJCXX)
+    enable_language(C)
+    if(APPLE)
+        enable_language(OBJCXX)
+    endif()
     add_subdirectory(plugins/vst3)
 endif()

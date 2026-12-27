@@ -24,8 +24,7 @@ byte-for-byte copies of the original WAVs with new filenames.
 
 ## Processing by Zeng Cheng, 2026
 
-ConvTurn 0.9.0 renders three comparisons for each take. The first two
-match the original 0.8.0 renders byte for byte in the example environment.
+ConvTurn 0.9.0 rendered three comparisons for each take.
 
 - `male-plus1.wav` and `female-plus1.wav` raise the pitch by one semitone.
 - `male-auto.wav` and `female-auto.wav` use Singing mode to correct the

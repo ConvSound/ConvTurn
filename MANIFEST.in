@@ -1,4 +1,6 @@
-include CITATION.cff CONTRIBUTING.md
+# Ship the Python guide with the same links as the package description.
+global-exclude README.md
+include CITATION.cff CONTRIBUTING.md src/README.md
 prune examples
 prune cpp
 prune plugins

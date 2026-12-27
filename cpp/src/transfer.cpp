@@ -1,8 +1,9 @@
 // Copyright (C) 2026 Zeng Cheng
 // SPDX-License-Identifier: GPL-3.0-only
 #include "transfer.hpp"
+#include "dsp_math.hpp"
 #include <numeric>
-#include <Accelerate/Accelerate.h>
+
 namespace convturn {
 namespace {
 constexpr double db = std::numbers::ln10 / 20., limit = 12. * db;
@@ -39,7 +40,7 @@ struct Gaussian {
         std::fill_n(t, radius, x[0]);
         std::copy_n(x, n, p);
         std::fill_n(p + n, radius, x[n - 1]);
-        vDSP_convD(t, 1, taps + 2 * radius, -1, y, 1, n, 2 * radius + 1);
+        dsp::convolve(t, taps, 2 * radius + 1, y, n);
     }
 };
 // Low-band power matching uses a symmetric Toeplitz Gram matrix. Beyond 16 orders
@@ -109,16 +110,16 @@ struct Mid {
             }
         }
         for (int pass = 0; pass < 4; ++pass) {
-            vDSP_convD(q, 1, gram + 32, -1, next, 1, n, 33);
+            dsp::convolve(q, gram, 33, next, n);
             for (int j = 0; j < n; j++)
                 a[j] *= rhs[j] / (next[j] + 1.e-18);
         }
         for (int j = 0; j < n; j++)
             next[j] = (a[j] + 1.e-18) / (p[j] + 1.e-18);
-        vvlog(a, next, &n);
+        dsp::log(a, next, n);
         for (int j = 0; j < n; j++)
             next[j] = scale[j] * clip(.5 * a[j], 6 * db);
-        vvexpm1(out, next, &n);
+        dsp::expm1(out, next, n);
     }
 };
 struct Upper {
@@ -255,7 +256,7 @@ struct Upper {
         double gain[U], frac[U], cost[U], power = 0;
         C jac[U], m{};
         int size = hi - lo;
-        vvexp(gain + lo, g + lo, &size);
+        dsp::exp(gain + lo, g + lo, size);
         for (int j = lo; j < hi; j++) {
             frac[j] = (mass[j] / total) * sq(gain[j]);
             power += frac[j];
@@ -286,7 +287,7 @@ struct Upper {
             gain[j] = clip(g[j] + clip(step, 4 * db), band[j] * limit);
             frac[j] = 2 * gain[j];
         }
-        vvexp(cost + lo, frac + lo, &size);
+        dsp::exp(cost + lo, frac + lo, size);
         for (int j = lo; j < hi; j++)
             power += mass[j] * cost[j];
         double offset = .5 * std::log(total / (power + 1.e-20));
@@ -323,14 +324,14 @@ struct Upper {
                 request[j] += step[j] + broad[j] * (extra[j] - step[j]);
                 g[j] = 2 * band[j] * clip(request[j], limit);
             }
-            vvexp(step + lo, g + lo, &size);
+            dsp::exp(step + lo, g + lo, size);
             for (int j = lo; j < hi; j++)
                 power += mass[j] * step[j];
             double offset = balance * .5 * std::log(total / (power + 1.e-20));
             for (int j = lo; j < hi; j++)
                 g[j] = band[j] * clip(request[j] + offset, limit);
             if (it < 2) {
-                vvexp(step + lo, g + lo, &size);
+                dsp::exp(step + lo, g + lo, size);
                 std::copy(amp + left, amp + lo, step + left);
                 std::copy(amp + hi, amp + right, step + hi);
                 for (int j = lo; j < hi; j++)
@@ -338,7 +339,7 @@ struct Upper {
                 envelope.smooth(step + left, extra + left, right - left);
                 for (int j = start; j < stop; j++)
                     extra[j] += 1.e-15;
-                vvlog(error + start, extra + start, &len);
+                dsp::log(error + start, extra + start, len);
                 for (int j = start; j < stop; j++)
                     error[j] = wanted[j] - error[j];
             }
@@ -346,7 +347,7 @@ struct Upper {
         if (amount > 0) preserve(g);
         for (int j = lo; j < hi; ++j)
             g[j] *= strength[j];
-        vvexpm1(out + lo, g + lo, &size);
+        dsp::expm1(out + lo, g + lo, size);
     }
 };
 } // namespace

@@ -32,25 +32,39 @@ For DSP changes, describe the audible issue, signal conditions and trade-offs.
 Include a focused regression test where possible. Do not replace the demo
 recordings or their credits when testing a change.
 
-The native checks are optional and run locally on macOS. Build the
-[engine](docs/cpp.md) and its tests in Release mode.
+The optional native checks require a checkout of the
+[ConvTurn repository](https://github.com/ConvSound/ConvTurn). Build the
+[engine](https://github.com/ConvSound/ConvTurn/blob/main/docs/cpp.md)
+and its tests in Release mode.
 
 ```sh
 cmake -S . -B build/core -DCMAKE_BUILD_TYPE=Release -DCT_TESTS=ON
-cmake --build build/core
-ctest --test-dir build/core --output-on-failure
+cmake --build build/core --config Release
+ctest --test-dir build/core -C Release --output-on-failure
 python cpp/tests/compare.py build/core/cpp/tests/ct_compare --voices
 ```
+
+With Visual Studio, use `build/core/cpp/tests/Release/ct_compare.exe`
+and `build/core/cpp/tests/Release/ct_bench.exe`. The `dsp_math` test compares
+the streaming transforms with direct DFTs and convolution with a scalar
+reference.
+
+On macOS, check changes to shared DSP code with the default Accelerate
+build and a second build configured with `-DCT_PORTABLE=ON`. The second
+build also selects VSTGUI when building the plug-in editor.
 
 The comparison sends identical audio, pitch controls and bypass events
 through both public interfaces. It checks the maximum and RMS sample
 differences. Omit `--voices` for synthetic inputs alone. The plug-in has
-[separate host checks](docs/vst3.md).
+[separate host checks](https://github.com/ConvSound/ConvTurn/blob/main/docs/vst3.md#check-a-build).
 
 Run `build/core/cpp/tests/ct_bench 1000` for a local synthetic benchmark.
 The argument sets the number of timed blocks per signal. Report the build,
 hardware, distribution of callback durations and missed deadlines with
 performance changes. Run timing checks separately from other tests.
+The optional `ct_bench 1000 audit` and `ct_vst_host <bundle> --audit` probes
+require macOS and an available `malloc_logger` hook. Allocation counts are
+meaningful only when the probe runs and its positive control succeeds.
 
 The C++ library ships fixed filters so building it requires no Python.
 After changing their Python definitions, run `python tools/pressure_coeff.py`

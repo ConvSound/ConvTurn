@@ -10,8 +10,8 @@ next one.
 | Start here | Use it for | Requirements |
 | --- | --- | --- |
 | [Python and CLI](#python-and-cli) | Recordings, streaming experiments and algorithm development | Python 3.11+, NumPy, SciPy |
-| [C++ engine](#c-engine) | Embedding the processor in an audio application | C++20, macOS, Apple Accelerate |
-| [VST3 preview](#vst3-preview) | Manual pitch automation and automatic correction in a host | Apple Silicon Mac, mono track, 48 kHz |
+| [C++ engine](#c-engine) | Embedding the processor in an audio application | C++20, CMake 3.25+ |
+| [VST3 preview](#vst3-preview) | Manual pitch automation and automatic correction in a host | VST3 host, mono track, 48 kHz |
 
 ## Listen
 
@@ -107,12 +107,13 @@ Call `voice.reset()` after a seek or before starting a new take.
 
 ## C++ engine
 
-Build the standalone static library with CMake 3.25+ and Apple Clang.
-The core has no Python or VST3 SDK dependency.
+The C++20 engine uses Apple Accelerate on macOS and a portable C++
+implementation on Windows and Linux. Build it independently of Python
+and the VST3 SDK with CMake 3.25 or later.
 
 ```sh
 cmake -S . -B build/core -DCMAKE_BUILD_TYPE=Release
-cmake --build build/core
+cmake --build build/core --config Release
 ```
 
 The [C++ guide](docs/cpp.md) covers linking, Auto settings, reset, bypass
@@ -122,9 +123,13 @@ and a [complete stream example](examples/cpp/stream.cpp).
 
 [![ConvTurn RT in Manual mode](docs/images/vst3.png)](docs/vst3.md)
 
-The macOS preview provides Pitch, Auto Singing, Auto Speech and Bypass.
-Auto uses the chromatic scale at full strength. At sample rates other than
-48 kHz the plug-in passes delayed dry audio. Small buffers can cause dropouts.
+ConvTurn RT uses a native AppKit editor on macOS and VSTGUI on Windows
+and Linux. Both editors share the same controls and project state.
+
+Hosts can automate **Pitch**, **Auto** and **Bypass**. Set Auto to Manual
+to use the Pitch control, or choose Singing or Speech for full-strength
+chromatic correction. At sample rates other than 48 kHz the plug-in passes
+delayed dry audio. Small buffers can cause dropouts.
 [Build the plug-in and try the editor](docs/vst3.md).
 
 ## Real-time behavior

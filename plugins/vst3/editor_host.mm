@@ -3,11 +3,13 @@
 // Local preview is silent. Capture mode also tests an in-memory processor
 // connected through the SDK host interfaces. No audio device, no audio files.
 #import <Cocoa/Cocoa.h>
+#import <QuartzCore/QuartzCore.h>
 
 #include "ids.hpp"
 #include <convturn/Engine.hpp>
 #include "pluginterfaces/base/keycodes.h"
 #include "pluginterfaces/gui/iplugview.h"
+#include "pluginterfaces/gui/iplugviewcontentscalesupport.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivstplugview.h"
@@ -41,8 +43,8 @@
 @implementation CSCTPreviewWindow
 - (void)sendEvent:(NSEvent*)event {
     using namespace Steinberg;
-    // The host keeps command shortcuts. An active Cocoa field editor gets
-    // text input and IME events directly.
+    // Native field editors handle composition, text input and IME directly.
+    // Otherwise let the VST3 view consume the keys it handles.
     if (_client && event.type == NSEventTypeKeyDown &&
         ![self.firstResponder isKindOfClass:NSTextView.class]) {
         int16 mods = 0;
@@ -79,6 +81,13 @@
             break;
         case NSRightArrowFunctionKey:
             code = KEY_RIGHT;
+            break;
+        case NSDeleteCharacter:
+        case NSBackspaceCharacter:
+            code = KEY_BACK;
+            break;
+        case NSDeleteFunctionKey:
+            code = KEY_DELETE;
             break;
         case NSHomeFunctionKey:
             code = KEY_HOME;
@@ -138,7 +147,14 @@ class Handler final : public IComponentHandler, public IPlugFrame {
         return kResultOk;
     }
     tresult PLUGIN_API restartComponent(int32) override { return kNotImplemented; }
-    tresult PLUGIN_API resizeView(IPlugView*, ViewRect*) override { return kResultFalse; }
+    tresult PLUGIN_API resizeView(IPlugView* view, ViewRect* requested) override {
+        ViewRect current{};
+        if (!view || !requested || view->getSize(&current) != kResultTrue ||
+            current.getWidth() != requested->getWidth() ||
+            current.getHeight() != requested->getHeight())
+            return kResultFalse;
+        return view->onSize(requested);
+    }
 
     std::array<double, count> values{.5, 0., 0.};
     std::array<bool, count> pending{};
@@ -156,27 +172,53 @@ tresult PLUGIN_API Handler::queryInterface(const TUID iid, void** object) {
     return kNoInterface;
 }
 
-NSView* findView(NSView* root, NSString* name) {
-    if ([root.identifier isEqualToString:name]) return root;
-    for (NSView* child in root.subviews)
-        if (auto found = findView(child, name)) return found;
-    return nil;
+// Exercise the public VST3 view through its host. The plug-in can draw all
+// controls in one layer without exposing any native child controls.
+enum class Hit { dial, value, minus, plus, reset, manual, singing, speech, bypass, theme };
+NSPoint position(Hit part) {
+    constexpr NSPoint centers[] = {{384, 240}, {130, 210}, {70, 316},  {138, 316}, {210, 316},
+                                   {672, 198}, {672, 258}, {672, 318}, {736, 48},  {776, 408}};
+    return centers[static_cast<int>(part)];
+}
+void mouse(NSView* root, NSEventType type, double deltaY = 0., int clicks = 1,
+           NSEventModifierFlags flags = 0, Hit part = Hit::dial) {
+    NSPoint p = position(part);
+    p.y -= deltaY;
+    if (!root.flipped) p.y = NSHeight(root.bounds) - p.y;
+    auto window = root.window;
+    p = [root convertPoint:p toView:nil];
+    if (type == NSEventTypeLeftMouseDown) {
+        NSView* hit = [root hitTest:p];
+        verify(hit && hit != root && [hit isDescendantOf:root], "editor hit test failed");
+    }
+    auto event = [NSEvent mouseEventWithType:type
+                                    location:p
+                               modifierFlags:flags
+                                   timestamp:NSProcessInfo.processInfo.systemUptime
+                                windowNumber:window.windowNumber
+                                     context:nil
+                                 eventNumber:1
+                                  clickCount:clicks
+                                    pressure:1.f];
+    verify(event != nil, "create mouse event");
+    if (type == NSEventTypeMouseMoved)
+        [[root hitTest:p] mouseMoved:event];
+    else
+        [window sendEvent:event];
+}
+void click(NSView* root, Hit part, int clicks = 1) {
+    mouse(root, NSEventTypeLeftMouseDown, 0, clicks, 0, part);
+    mouse(root, NSEventTypeLeftMouseUp, 0, clicks, 0, part);
 }
 
-NSControl* control(NSView* root, NSString* name) {
-    NSView* view = findView(root, name);
-    verify([view isKindOfClass:NSControl.class], std::string("missing control ") + name.UTF8String);
-    return (NSControl*)view;
-}
-
-// Let any queued controller-to-view updates run, including AppKit layout.
 void settle(NSView* root) {
     [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.04]];
     [root layoutSubtreeIfNeeded];
+    [root displayIfNeeded];
+    [CATransaction flush];
 }
 
-void capture(NSView* root, NSString* directory, NSString* name, NSInteger scale) {
-    settle(root);
+NSBitmapImageRep* bitmap(NSView* root, NSInteger scale = 1) {
     NSSize size = root.bounds.size;
     NSBitmapImageRep* image =
         [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr
@@ -190,10 +232,62 @@ void capture(NSView* root, NSString* directory, NSString* name, NSInteger scale)
                                                bytesPerRow:0
                                               bitsPerPixel:0];
     verify(image != nil, "allocate capture");
-    image.size = size;
+    return image;
+}
+
+void drawFrame(NSView* root, NSGraphicsContext* context, NSInteger scale = 1) {
+    auto cg = context.CGContext;
+    CGContextSaveGState(cg);
+    CGContextScaleCTM(cg, scale, scale);
+    [root.layer renderInContext:cg];
+    CGContextRestoreGState(cg);
+}
+
+NSBitmapImageRep* snapshot(NSView* root, NSInteger scale = 1) {
+    settle(root);
+    auto image = bitmap(root, scale);
     auto context = [NSGraphicsContext graphicsContextWithBitmapImageRep:image];
-    verify(context != nil, "bitmap context");
-    [root displayRectIgnoringOpacity:root.bounds inContext:context];
+    verify(context && root.layer, "bitmap context and layer");
+    drawFrame(root, context, scale);
+    image.size = root.bounds.size;
+    return image;
+}
+
+// Sample solid regions only. Font metrics and antialiasing vary by device.
+bool dark(NSBitmapImageRep* image) {
+    auto background = [image colorAtX:20 y:20];
+    verify(background.alphaComponent > .95, "empty editor capture");
+    return background.greenComponent < .5;
+}
+bool lit(NSBitmapImageRep* image, int x, int y) {
+    auto color = [image colorAtX:x y:y];
+    return color.redComponent - color.greenComponent > .4;
+}
+bool active(NSBitmapImageRep* image) {
+    for (int x = 500; x <= 650; ++x)
+        if (lit(image, x, 48)) return true;
+    return false;
+}
+bool modeShown(NSBitmapImageRep* image, int index) {
+    for (int i = 0; i < 3; ++i)
+        if (lit(image, 557, 198 + 60 * i) != (index == i)) return false;
+    return true;
+}
+bool dialShows(NSBitmapImageRep* image, double st) {
+    auto center = position(Hit::dial);
+    double radians = st * 38. * std::numbers::pi / 180.;
+    auto needle = [image colorAtX:NSInteger(center.x + 62. * std::sin(radians))
+                                y:NSInteger(center.y - 62. * std::cos(radians))];
+    auto face = [image colorAtX:NSInteger(center.x) y:NSInteger(center.y)];
+    double contrast = needle.greenComponent - face.greenComponent;
+    return dark(image) ? contrast < -.5 : contrast > .5;
+}
+
+void capture(NSView* root, NSString* directory, NSString* name, NSInteger scale) {
+    // Keep captures independent of the desktop pointer over a transparent
+    // test window. Move the view's hover state to the empty top margin.
+    mouse(root, NSEventTypeMouseMoved, 224.);
+    auto image = snapshot(root, scale);
     NSString* filename = [name stringByAppendingString:scale == 1 ? @".png" : @"@2x.png"];
     auto data = [image representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
     verify([data writeToFile:[directory stringByAppendingPathComponent:filename] atomically:YES],
@@ -202,16 +296,11 @@ void capture(NSView* root, NSString* directory, NSString* name, NSInteger scale)
 }
 
 void inspect(NSView* root, IEditController& ctl, Handler& handler, NSString* directory) {
-    auto pitch = control(root, @"ct.pitch");
     auto verifyPitch = [&](double st) {
-        settle(root);
-        id readout = pitch.accessibilityValue;
-        verify([readout isKindOfClass:NSNumber.class] && closeEnough([readout doubleValue], st),
-               "pitch readout out of sync");
-        auto field = (NSTextField*)control(root, @"ct.value");
-        verify(!field.currentEditor, "unrequested numeric edit on attach/automation");
-        auto string = [field.stringValue stringByReplacingOccurrencesOfString:@"−" withString:@"-"];
-        verify(std::abs(string.doubleValue - st) < .00501, "visible numeric readout out of sync");
+        auto image = snapshot(root);
+        verify(closeEnough(ctl.normalizedParamToPlain(Pitch, ctl.getParamNormalized(Pitch)), st) &&
+                   dialShows(image, st) && modeShown(image, 0),
+               "manual dial out of sync");
     };
     auto automate = [&](ParamID parameter, double value) {
         int before = handler.gestures;
@@ -220,55 +309,54 @@ void inspect(NSView* root, IEditController& ctl, Handler& handler, NSString* dir
         verify(handler.valid && !handler.editing && handler.gestures == before,
                "automation echoed an edit");
     };
-    auto edit = [&](NSString* name, ParamID parameter, double expected) {
-        auto item = control(root, name);
+    auto edit = [&](Hit target, ParamID parameter, double expected) {
         int before = handler.gestures;
-        BOOL acted = parameter == Pitch && item == pitch ? [item accessibilityPerformIncrement]
-                                                         : [item accessibilityPerformPress];
+        click(root, target);
         settle(root);
-        verify(acted && handler.valid && !handler.editing && handler.gestures == before + 1 &&
+        verify(handler.valid && !handler.editing && handler.gestures == before + 1 &&
                    handler.lastId == parameter && closeEnough(handler.lastValue, expected) &&
                    closeEnough(ctl.getParamNormalized(parameter), expected),
-               std::string("incorrect edit or gesture for ") + name.UTF8String);
+               "incorrect edit or gesture");
     };
 
-    verifyPitch(0);
-    verify(pitch.enabled, "manual pitch disabled");
     capture(root, directory, @"manual", 1);
+    verifyPitch(0);
     capture(root, directory, @"manual", 2);
     automate(Pitch, ctl.plainParamToNormalized(Pitch, 1.));
     verifyPitch(1.);
     capture(root, directory, @"pitch", 2);
     capture(root, directory, @"pitch", 1);
     int previous = handler.gestures;
-    verify([control(root, @"ct.theme") accessibilityPerformPress], "reverse appearance");
+    click(root, Hit::theme);
+    verify(dark(snapshot(root)), "switch to dark appearance");
     capture(root, directory, @"dark", 1);
     capture(root, directory, @"dark", 2);
-    verify([control(root, @"ct.theme") accessibilityPerformPress] && handler.gestures == previous,
-           "appearance changed host state");
-    edit(@"ct.minus", Pitch, .5);
-    edit(@"ct.plus", Pitch, ctl.plainParamToNormalized(Pitch, 1.));
-    edit(@"ct.pitch", Pitch, ctl.plainParamToNormalized(Pitch, 1.01));
-    verifyPitch(1.01);
-    edit(@"ct.singing", Auto, .5);
-    verify(!pitch.enabled, "singing should disable pitch");
+    click(root, Hit::theme);
+    verify(!dark(snapshot(root)) && handler.gestures == previous, "reverse appearance");
+    edit(Hit::minus, Pitch, .5);
+    edit(Hit::plus, Pitch, ctl.plainParamToNormalized(Pitch, 1.));
+    verifyPitch(1.);
+    edit(Hit::singing, Auto, .5);
+    verify(modeShown(snapshot(root), 1), "singing not selected");
     capture(root, directory, @"singing", 2);
     capture(root, directory, @"singing", 1);
-    edit(@"ct.speech", Auto, 1.);
-    verify(!pitch.enabled, "speech should disable pitch");
+    edit(Hit::speech, Auto, 1.);
+    verify(modeShown(snapshot(root), 2), "speech not selected");
     capture(root, directory, @"speech", 2);
-    edit(@"ct.bypass", Bypass, 1.);
+    edit(Hit::bypass, Bypass, 1.);
     capture(root, directory, @"bypassed", 2);
-    edit(@"ct.bypass", Bypass, 0.);
-    edit(@"ct.manual", Auto, 0.);
-    verify(pitch.enabled, "manual should restore pitch");
-    verifyPitch(1.01);
+    edit(Hit::bypass, Bypass, 0.);
+    edit(Hit::manual, Auto, 0.);
+    verifyPitch(1.);
     automate(Auto, .5);
-    verify(!pitch.enabled, "host did not switch editor to singing");
+    verify(modeShown(snapshot(root), 1), "host did not switch editor to singing");
     automate(Auto, 0.);
-    verify(pitch.enabled, "host did not switch editor to manual");
+    verifyPitch(1.);
 }
 
+#ifdef CT_APPKIT_EDITOR
+#include "editor/AppKitChecks.inc"
+#endif
 #include "editor/InteractionChecks.inc"
 #include "editor/AudioChecks.inc"
 #include "editor/StateChecks.inc"
@@ -281,12 +369,14 @@ void preview(NSWindow* window, bool testing = false) {
     app.submenu = [NSMenu new];
     [app.submenu addItemWithTitle:@"Close Preview" action:@selector(performClose:) keyEquivalent:@"w"];
     [app.submenu addItemWithTitle:@"Quit Preview" action:@selector(performClose:) keyEquivalent:@"q"];
+#ifdef CT_APPKIT_EDITOR
     NSMenuItem* edit = [menu addItemWithTitle:@"Edit" action:nil keyEquivalent:@""];
     edit.submenu = [[NSMenu alloc] initWithTitle:@"Edit"];
     [edit.submenu addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
     [edit.submenu addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
     [edit.submenu addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
     [edit.submenu addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+#endif
     NSApp.mainMenu = menu;
     __block bool completed = false;
     __block bool entered = false;
@@ -316,14 +406,14 @@ void preview(NSWindow* window, bool testing = false) {
               // finishLaunching can order a previously opened test
               // window out. Re-order this alpha-zero window off focus.
               [window orderBack:nil];
-              auto theme = control(window.contentView, @"ct.theme");
-              bool initial = [theme.accessibilityValue boolValue];
-              click(window.contentView, @"ct.theme");
-              completed = [theme.accessibilityValue boolValue];
-              click(window.contentView, @"ct.theme");
-              std::printf("preview visible=%d initial=%d first=%d second=%d\n", window.visible, initial,
-                          completed, [theme.accessibilityValue boolValue]);
-              completed &= ![theme.accessibilityValue boolValue];
+              bool initial = dark(snapshot(window.contentView));
+              click(window.contentView, Hit::theme);
+              bool first = dark(snapshot(window.contentView));
+              click(window.contentView, Hit::theme);
+              bool second = dark(snapshot(window.contentView));
+              std::printf("preview visible=%d initial=%d first=%d second=%d\n", window.visible,
+                          initial, first, second);
+              completed = !initial && first && !second;
           } @finally {
               [window performClose:nil];
           }
@@ -358,6 +448,7 @@ void show(const VST3::Hosting::Module::Ptr& module, HostApplication* host, IEdit
     window.releasedWhenClosed = NO;
     window.title = @"ConvTurn RT   /   Silent preview";
     NSView* root = window.contentView;
+    root.wantsLayer = YES;
     verify(view->setFrame(&handler) == kResultOk, "set editor frame");
     verify(view->attached((__bridge void*)root, kPlatformTypeNSView) == kResultOk, "attach editor");
     window.client = view;
@@ -372,20 +463,25 @@ void show(const VST3::Hosting::Module::Ptr& module, HostApplication* host, IEdit
         if (!directory)
             preview(window);
         else if (!reopen) {
+#ifdef CT_APPKIT_EDITOR
+            testAccessibility(root, ctl, handler);
+#endif
             inspect(root, ctl, handler, directory);
             testPointer(root, *view, ctl, handler, directory);
             testConnected(root, module, host, ctl, handler, directory);
             testLifetime(root, ctl, handler, module, host);
             testConcurrent(root, module, host, ctl, handler);
             // The host can close a window before the mouse-up arrives.
-            auto pitch = control(root, @"ct.pitch");
-            mouse(pitch, NSEventTypeLeftMouseDown);
-            mouse(pitch, NSEventTypeLeftMouseDragged, 12.);
+            mouse(root, NSEventTypeLeftMouseDown);
+            mouse(root, NSEventTypeLeftMouseDragged, 12.);
             verify(handler.editing, "no pending drag on close");
         } else {
-            auto pitch = control(root, @"ct.pitch");
-            verify(pitch.enabled && closeEnough([pitch.accessibilityValue doubleValue], -1.25),
+            auto image = snapshot(root);
+            verify(modeShown(image, 0) && dialShows(image, -1.25),
                    "new editor did not restore host state");
+#ifdef CT_APPKIT_EDITOR
+            verify(accessibleState(root, -1.25, 0, false), "new editor accessibility state");
+#endif
             preview(window, true);
         }
     } catch (...) {

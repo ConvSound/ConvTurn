@@ -5,11 +5,10 @@
 #include <vector>
 
 namespace ctplugin {
-class PanelView;
 inline constexpr char rateMessage[] = "ConvTurnRT/SetupRate";
 inline constexpr char rateKey[] = "Hz";
 
-// The host calls IEditController on its UI thread. Keep the AppKit bridge
+// The host calls IEditController on its UI thread. Keep the editor bridge
 // here, outside the processor, with no polling or shared audio state.
 class NativeController : public Steinberg::Vst::EditController {
   public:
@@ -30,7 +29,9 @@ class NativeController : public Steinberg::Vst::EditController {
   private:
     // Attached views hold a strong reference to this controller. These are
     // non-owning so closing the last view cannot form a retain cycle.
-    std::vector<PanelView*> views_;
+    std::vector<Steinberg::Vst::EditorView*> views_;
+    static void refreshView(Steinberg::Vst::EditorView* view);
+    void refreshViews();
     bool dark_ = false;
     double rate_ = 0.;
 };

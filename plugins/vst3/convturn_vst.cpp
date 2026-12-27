@@ -7,7 +7,7 @@
 #include "public.sdk/source/main/pluginfactory.h"
 #include "public.sdk/source/vst/vstaudioeffect.h"
 #include "public.sdk/source/vst/vsteditcontroller.h"
-#if CT_NATIVE_EDITOR
+#if CT_HAS_EDITOR
 #include "editor/Editor.hpp"
 #endif
 
@@ -105,7 +105,7 @@ class Processor final : public AudioEffect {
             return kResultFalse;
         auto result = AudioEffect::setupProcessing(setup);
         configured = result == kResultOk;
-#if CT_NATIVE_EDITOR
+#if CT_HAS_EDITOR
         // setupProcessing runs on the UI thread while inactive. Never send
         // messages, touch the editor, or allocate from setProcessing/process.
         if (configured && getPeer()) {
@@ -238,7 +238,7 @@ class PitchParameter final : public RangeParameter {
     }
 };
 
-#if CT_NATIVE_EDITOR
+#if CT_HAS_EDITOR
 using ControllerBase = NativeController;
 #else
 using ControllerBase = EditController;

@@ -1,14 +1,19 @@
 # Embedding ConvTurn in C++
 
 The native processor consumes one 256-sample block of mono audio at 48 kHz.
-It is a C++20 static library using Apple Accelerate, tested on Apple Silicon.
+It builds as a static library with a C++20 compiler and CMake 3.25 or later.
+On macOS, the engine uses Apple Accelerate for transforms, convolution and
+vector math. Windows and Linux use standard C++20. To use the portable
+implementation on macOS, configure a separate build with `-DCT_PORTABLE=ON`.
+Both backends prepare transforms and scratch buffers when you construct
+the engine.
 The public interface is [convturn/Engine.hpp](../cpp/include/convturn/Engine.hpp).
 
 ## Link the engine
 
 With ConvTurn checked out as a subdirectory of a CMake project, link the
-target directly. The library supplies its include directory and framework
-dependency. The plug-in, examples and tests are off by default.
+target directly. It supplies the include directory and language standard.
+The plug-in, examples and tests are off by default.
 
 ```cmake
 add_subdirectory(ConvTurn)
@@ -19,8 +24,8 @@ Alternatively, build from the ConvTurn root and install into a local prefix.
 
 ```sh
 cmake -S . -B build/core -DCMAKE_BUILD_TYPE=Release -DCT_EXAMPLES=ON
-cmake --build build/core
-cmake --install build/core --prefix "$PWD/build/prefix"
+cmake --build build/core --config Release
+cmake --install build/core --config Release --prefix build/prefix
 ```
 
 Pass that prefix to the consuming project via `CMAKE_PREFIX_PATH`, and use
@@ -33,6 +38,10 @@ count. Feed it mono audio at 48 kHz without a WAV header.
 ```sh
 build/core/ct_stream < input.f32 > shifted.f32
 ```
+
+With Visual Studio, run `build\core\Release\ct_stream.exe` in Command
+Prompt for binary redirection. Use a toolchain file at configure time to
+cross-compile the library. The build never executes a target binary.
 
 ## Process blocks
 

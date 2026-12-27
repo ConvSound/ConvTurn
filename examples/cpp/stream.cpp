@@ -6,8 +6,16 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 int main() {
+#ifdef _WIN32
+    if (_setmode(_fileno(stdin), _O_BINARY) == -1 || _setmode(_fileno(stdout), _O_BINARY) == -1)
+        return 1;
+#endif
     convturn::Engine voice;
     const double ratio = std::exp2(1.0 / 12.0);
     std::array<float, convturn::blockSize> pcm;

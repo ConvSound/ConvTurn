@@ -20,6 +20,18 @@ void testLifetime(NSView* root, IEditController& ctl, Handler& handler,
     verify(second && isolated && second->getSize(&size) == kResultTrue && size.getWidth() == 832 &&
                size.getHeight() == 448 && second->canResize() == kResultFalse,
            "fixed size");
+#ifndef CT_APPKIT_EDITOR
+    // Windows hosts can supply display scale before the frame is available.
+    FUnknownPtr<IPlugViewContentScaleSupport> dpi(second);
+    verify(dpi && dpi->setContentScaleFactor(0.f) != kResultTrue &&
+               dpi->setContentScaleFactor(1.25f) == kResultTrue &&
+               second->getSize(&size) == kResultTrue &&
+               size.getWidth() == 1040 && size.getHeight() == 560 &&
+               dpi->setContentScaleFactor(1.f) == kResultTrue &&
+               second->getSize(&size) == kResultTrue &&
+               size.getWidth() == 832 && size.getHeight() == 448,
+           "editor scale before attachment");
+#endif
     ViewRect odd{23, 51, 900, 600};
     verify(second->onSize(&odd) == kResultFalse && second->checkSizeConstraint(&odd) == kResultTrue &&
                odd.getWidth() == size.getWidth() && odd.getHeight() == size.getHeight() &&
@@ -28,8 +40,23 @@ void testLifetime(NSView* root, IEditController& ctl, Handler& handler,
     verify(second->isPlatformTypeSupported(kPlatformTypeHWND) == kResultFalse &&
                second->attached(nullptr, kPlatformTypeNSView) != kResultTrue,
            "reject foreign platform/null");
-    NSView* extra = [[NSView alloc] initWithFrame:root.bounds];
-    NSView* parallel = [[NSView alloc] initWithFrame:root.bounds];
+    auto offscreen = [](NSRect rect) {
+        auto window = [[NSWindow alloc] initWithContentRect:rect
+                                                 styleMask:NSWindowStyleMaskBorderless
+                                                   backing:NSBackingStoreBuffered
+                                                     defer:NO];
+        window.releasedWhenClosed = NO;
+        window.contentView.wantsLayer = YES;
+        window.alphaValue = 0;
+        [window orderBack:nil];
+        return window;
+    };
+    auto siblingWindow = offscreen(root.bounds);
+    auto otherWindow = offscreen(root.bounds);
+    NSView* extra = siblingWindow.contentView;
+    NSView* parallel = otherWindow.contentView;
+    verify(second->setFrame(&handler) == kResultTrue &&
+               isolated->setFrame(otherHandler) == kResultTrue, "install sibling frames");
     NSView* sentinel = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 4, 4)];
     [extra addSubview:sentinel];
     verify(isolated->attached((__bridge void*)parallel, kPlatformTypeNSView) == kResultTrue &&
@@ -37,45 +64,60 @@ void testLifetime(NSView* root, IEditController& ctl, Handler& handler,
                second->attached((__bridge void*)extra, kPlatformTypeNSView) == kResultFalse,
            "exclusive attachment");
     int before = handler.gestures;
-    verify([control(extra, @"ct.plus") accessibilityPerformPress], "sibling pitch");
-    verify(closeEnough([control(root, @"ct.pitch").accessibilityValue doubleValue], 1.) &&
-               closeEnough([control(parallel, @"ct.pitch").accessibilityValue doubleValue], 0.) &&
+    click(extra, Hit::plus);
+    verify(dialShows(snapshot(root), 1.) && dialShows(snapshot(parallel), 0.) &&
                handler.gestures == before + 1 && otherHandler->gestures == 0,
            "view sync or instance isolation");
-    verify([control(root, @"ct.theme") accessibilityPerformPress] &&
-               [control(extra, @"ct.theme").accessibilityValue boolValue] &&
-               ![control(parallel, @"ct.theme").accessibilityValue boolValue],
-           "appearance isolation");
-    verify([control(parallel, @"ct.singing") accessibilityPerformPress] &&
-               control(root, @"ct.pitch").enabled && !control(parallel, @"ct.pitch").enabled &&
+    click(root, Hit::theme);
+    verify(dark(snapshot(extra)) && !dark(snapshot(parallel)), "appearance isolation");
+    click(parallel, Hit::singing);
+    verify(modeShown(snapshot(root), 0) && modeShown(snapshot(parallel), 1) &&
                otherHandler->gestures == 1 && otherHandler->valid,
            "mode isolation");
 
+#ifdef CT_APPKIT_EDITOR
     auto held = control(extra, @"ct.plus");
+    verify(accessibleState(root, 1., 0, false) && accessibleState(parallel, 0., 1, false) &&
+               [control(extra, @"ct.theme").accessibilityValue boolValue] &&
+               ![control(parallel, @"ct.theme").accessibilityValue boolValue],
+           "accessibility state shared between instances");
+#endif
     verify(second->removed() == kResultTrue && extra.subviews.count == 1 &&
-               sentinel.superview == extra && ![held accessibilityPerformPress] &&
-               handler.gestures == before + 1,
+               sentinel.superview == extra && handler.gestures == before + 1,
            "dangling edit or changed owner");
+#ifdef CT_APPKIT_EDITOR
+    verify(![held accessibilityPerformPress] && handler.gestures == before + 1,
+           "detached native control remained active");
+#endif
     for (int n = 0; n < 32; ++n) {
         @autoreleasepool {
             verify(ctl.setParamNormalized(Pitch, (n % 7) / 6.) == kResultTrue,
                    "automate while detached");
-            verify(second->attached((__bridge void*)extra, kPlatformTypeNSView) == kResultTrue &&
-                       [control(extra, @"ct.theme").accessibilityValue boolValue],
-                   "reattach theme");
-            verify(closeEnough([control(extra, @"ct.pitch").accessibilityValue doubleValue],
-                               ctl.normalizedParamToPlain(Pitch, (n % 7) / 6.)),
-                   "reattach last pitch");
+            verify(second->attached((__bridge void*)extra, kPlatformTypeNSView) == kResultTrue,
+                   "reattach editor");
+            auto image = snapshot(extra);
+            verify(dark(image) && dialShows(image, ctl.normalizedParamToPlain(Pitch, (n % 7) / 6.)),
+                   "reattach theme and pitch");
+#ifdef CT_APPKIT_EDITOR
+            verify([control(extra, @"ct.theme").accessibilityValue boolValue] &&
+                       accessibleState(extra, ctl.normalizedParamToPlain(Pitch, (n % 7) / 6.), 0, false),
+                   "reattach accessibility state");
+#endif
             verify(second->removed() == kResultTrue && extra.subviews.count == 1, "detach");
         }
     }
-    verify([control(root, @"ct.theme") accessibilityPerformPress] &&
-               ctl.setParamNormalized(Pitch, .5) == kResultTrue && handler.gestures == before + 1,
+    click(root, Hit::theme);
+    verify(!dark(snapshot(root)) && ctl.setParamNormalized(Pitch, .5) == kResultTrue &&
+               handler.gestures == before + 1,
            "theme/attach created gesture");
     verify(isolated->removed() == kResultTrue && parallel.subviews.count == 0, "remove isolated editor");
+    second->setFrame(nullptr);
+    isolated->setFrame(nullptr);
+    [siblingWindow close];
+    [otherWindow close];
     isolated = nullptr;
     other->setComponentHandler(nullptr);
     verify(other->terminate() == kResultTrue, "terminate second controller");
     std::puts("size=832x448 fixed=pass badAttach=reject twoViews=sync twoInstances=isolated reattach=32 "
-              "detachedControls=inert");
+              "parentHierarchy=preserved");
 }

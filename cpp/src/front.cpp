@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Zeng Cheng
 // SPDX-License-Identifier: GPL-3.0-only
 #include "front.hpp"
+#include "dsp_math.hpp"
 
 #include <cstring>
 #include <numeric>
@@ -172,38 +173,22 @@ int span(const double* raw, int m) noexcept {
 // complex butterflies. No runtime plan creation or external library workspace.
 struct Spectrum {
     static constexpr int M = FFT / 2;
-    C tw[M], z[M];
-    int rev[M]{};
+    dsp::Radix2<M> fft;
+    C z[M];
     double mag[M + 1]{};
-    Spectrum() noexcept {
-        for (int i = 0; i < M; i++) {
-            tw[i] = cis((-TAU / FFT) * i);
-            rev[i] = rev[i >> 1] / 2 + (i & 1) * (M / 2);
-        }
-    }
     int run(const double* x, int n) noexcept {
         const double scale = TAU / (n - 1);
         for (int j = 0; j < M; j++) {
-            int i = rev[j] * 2;
+            int i = fft.reverse[j] * 2;
             double a = i < n ? x[i] * (.5 - .5 * std::cos(scale * i)) : 0.;
             double b = i + 1 < n ? x[i + 1] * (.5 - .5 * std::cos(scale * (i + 1))) : 0.;
             z[j] = {a, b};
         }
-        for (int width = 1; width < M; width *= 2) {
-            int inc = M / width;
-            for (int base = 0; base < M; base += 2 * width)
-                for (int i = 0; i < width; i++) {
-                    const C a = z[base + i], b = mul(tw[i * inc], z[base + i + width]);
-                    z[base + i] = a + b;
-                    z[base + i + width] = a - b;
-                }
-        }
+        fft.forward(z, M);
         mag[0] = abs(z[0].real() + z[0].imag());
         mag[M] = abs(z[0].real() - z[0].imag());
         for (int i = 1; i < M; i++) {
-            C a = z[i], b = std::conj(z[M - i]);
-            C c = mul(tw[i], a - b);
-            C y = a + b + C(c.imag(), -c.real());
+            const C y = fft.realBinTwice(z, M, i);
             mag[i] = .5 * std::sqrt(energy(y));
         }
         return int(std::max_element(mag, mag + M + 1) - mag);

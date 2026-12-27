@@ -18,8 +18,17 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <memory>
+#if defined(__APPLE__)
 #include <dlfcn.h>
+#endif
+#if defined(_WIN32)
+#include <fcntl.h>
+#include <io.h>
+#include <thread>
+#else
 #include <pthread.h>
+#endif
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -39,11 +48,12 @@ void require(bool ok, const char* what) {
 // Optional, process-local macOS allocation audit. Only the host owns the
 // probe, and only the current thread is counted inside measured callbacks.
 struct Audit {
+    static inline bool watching = false;
+    static inline size_t events = 0, allocations = 0, frees = 0, callbacks = 0;
+#if defined(__APPLE__)
     using Logger = void (*)(uint32_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uint32_t);
     Logger* hook = nullptr;
     static inline pthread_t owner{};
-    static inline bool watching = false;
-    static inline size_t events = 0, allocations = 0, frees = 0, callbacks = 0;
     static void record(uint32_t type, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uint32_t) {
         if (pthread_self() != owner || !watching) return;
         ++events;
@@ -67,6 +77,9 @@ struct Audit {
     ~Audit() {
         if (hook) *hook = nullptr;
     }
+#else
+    void install() { throw std::runtime_error("--audit requires macOS malloc_logger"); }
+#endif
 };
 void point(ParameterChanges& q, ParamID id, int32 offset, double value) {
     int32 index;
@@ -363,12 +376,17 @@ void checkWorker(IComponent& component, IAudioProcessor& processor) {
         worker->input[i] =
             .23 * std::sin(t) + .17 * std::cos(2 * t) + .025 * std::sin(3 * t) + .01 * std::cos(55 * t);
     }
+#ifdef _WIN32
+    std::thread(Worker::work, worker.get()).join();
+    require(worker->ok, "audio thread");
+#else
     pthread_attr_t attr;
     pthread_t thread;
     require(!pthread_attr_init(&attr) && !pthread_attr_setstacksize(&attr, 512 * 1024), "512 KiB stack");
     const int created = pthread_create(&thread, &attr, Worker::work, worker.get());
     pthread_attr_destroy(&attr);
     require(!created && !pthread_join(thread, nullptr) && worker->ok, "audio thread");
+#endif
     require(component.setActive(false) == kResultTrue, "audio thread teardown");
     require(std::all_of(worker->output.begin(), worker->output.begin() + H,
                         [](double sample) { return sample == 0; }),
@@ -382,13 +400,14 @@ void checkWorker(IComponent& component, IAudioProcessor& processor) {
         require(std::equal(y.begin(), y.end(), worker->output.data() + (frame + 1) * H),
                 "worker comparison");
     }
-    std::puts("worker stackKiB=512 calls=64 lowHz=74.5 ratio=1.1 parity=pass");
+    std::puts("worker calls=64 lowHz=74.5 ratio=1.1 parity=pass");
 }
 
 int main(int argc, char** argv) try {
     require(argc == 2 || argc == 3,
             "ct_vst_host path/to/ConvTurnRT.vst3 [--audit|--voice=singing|--voice=speech]");
-    const auto path = std::filesystem::canonical(argv[1]).string();
+    const auto utf8 = std::filesystem::canonical(argv[1]).u8string();
+    const std::string path(utf8.begin(), utf8.end());
     std::string error;
     auto module = VST3::Hosting::Module::create(path, error);
     require(bool(module), error.c_str());
@@ -471,6 +490,9 @@ int main(int argc, char** argv) try {
         const std::string option = argv[2];
         require(option == "--voice=singing" || option == "--voice=speech", "unknown option");
         std::vector<double> x;
+#ifdef _WIN32
+        require(_setmode(_fileno(stdin), _O_BINARY) != -1, "binary stdin");
+#endif
         std::array<double, 8192> input{};
         while (auto n = std::fread(input.data(), sizeof(double), input.size(), stdin)) {
             require(x.size() + n < sr * 120, "voice must be shorter than 120 seconds");

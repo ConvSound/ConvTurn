@@ -9,12 +9,15 @@ from convturn import Stream, auto_tune
 
 
 def pitch_curve(samples, rate):
-    """One smooth pitch sweep from unison through +2 and −2 semitones."""
+    """Sweep through +2 and −2 semitones, preserving the mono input shape."""
+    samples = np.asarray(samples)
+    if samples.ndim not in (1, 2) or (samples.ndim == 2 and samples.shape[1] != 1):
+        raise ValueError("expected a mono array of shape (n,) or (n, 1)")
     if not len(samples):
         return samples.astype(np.float32)
     stream = Stream()
     sr, hop = stream.sample_rate, stream.block_size
-    x = resample_poly(samples.astype(float), sr, rate)
+    x = resample_poly(samples.reshape(-1).astype(float), sr, rate)
     y = np.empty_like(x)
     for start in range(0, len(x), hop):
         block = x[start : start + hop]
@@ -25,7 +28,8 @@ def pitch_curve(samples, rate):
         ratio = np.exp2(semitones / 12.0)
         result = stream.process(np.pad(block, (0, hop - size)), ratio)
         y[start : start + size] = result[:size]
-    return resample_poly(y, rate, sr)[: len(samples)].astype(np.float32)
+    output = resample_poly(y, rate, sr)[: len(samples)].astype(np.float32)
+    return output.reshape(samples.shape)
 
 
 def c_major(samples, rate):

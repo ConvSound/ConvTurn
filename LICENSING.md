@@ -47,7 +47,9 @@ granted to recipients under the GPL.
 - The optional VST3 build uses Steinberg's
   [VST3 SDK](https://github.com/steinbergmedia/vst3sdk/blob/v3.8.1_build_84/LICENSE.txt).
   The SDK is fetched separately. The build includes its MIT license in the
-  plug-in and preview app resources.
+  plug-in and preview app resources. With the VSTGUI editor, the plug-in
+  also includes the [VSTGUI license](https://github.com/steinbergmedia/vstgui/blob/5db272256172557818b6158cf0bb2c4410bddb25/LICENSE)
+  and notices for its bundled components.
 - The editor graphics and example player use ConvTurn and ConvSound Studio
   marks. See [TRADEMARKS.md](TRADEMARKS.md) for branding guidance.
 - Citation in papers and technical documentation is appreciated, not a

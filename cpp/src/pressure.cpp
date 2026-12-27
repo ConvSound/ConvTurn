@@ -3,10 +3,9 @@
 #include "pressure.hpp"
 #include "pressure_kernels.hpp"
 #include "pressure_coeff.hpp"
+#include "dsp_math.hpp"
 
-#include <Accelerate/Accelerate.h>
 #include <cstring>
-#include <new>
 
 namespace convturn {
 namespace {
@@ -24,9 +23,7 @@ inline double norm2(C c) noexcept {
     return sq(c.real()) + sq(c.imag());
 }
 // Avoid complex-finite fallback branches on the inner loops of the pressure model.
-inline C prod(C x, C y) noexcept {
-    return {x.real() * y.real() - x.imag() * y.imag(), x.real() * y.imag() + x.imag() * y.real()};
-}
+using dsp::prod;
 inline void powers(C* row, int n, C step) noexcept {
     // Four interleaved recurrences keep the phase evaluation sample-local.
     C a = step, b = prod(a, step), c = prod(b, step), d = prod(b, b), stride = d;
@@ -157,32 +154,11 @@ struct Spline {
     }
 };
 
-struct Transforms {
-    struct Plan {
-        vDSP_DFT_SetupD setup;
-        explicit Plan(int n) : setup(vDSP_DFT_zop_CreateSetupD(nullptr, n, vDSP_DFT_INVERSE)) {
-            if (!setup) throw std::bad_alloc();
-        }
-        ~Plan() { vDSP_DFT_DestroySetupD(setup); }
-    } single{D}, twice{2 * D};
-    FFTSetupD rad = vDSP_create_fftsetupD(10, kFFTRadix2);
-    alignas(64) double re[2 * D], im[2 * D], zero[2 * D]{};
-    Transforms() {
-        if (!rad) throw std::bad_alloc();
-    }
-    ~Transforms() { vDSP_destroy_fftsetupD(rad); }
-    void invert(const double* x, int n = D) noexcept {
-        vDSP_DFT_ExecuteD(n == D ? single.setup : twice.setup, x, zero, re, im);
-    }
-    C at(int k, int n = D) const noexcept {
-        if (k < 0) k += n;
-        return C(re[k], im[k]) / double(n);
-    }
-};
+using Transforms = dsp::Transforms<D, 1024>;
 
 template <int L>
 void filter(const double* x, const double (&kernel)[L], double* out, int size) noexcept {
-    vDSP_convD(x, 1, kernel + L - 1, -1, out, 1, size, L);
+    dsp::convolve(x, kernel, L, out, size);
 }
 template <int L>
 void centered(const double* x, int n, const double (&taps)[L], double* out, double* tmp) noexcept {
@@ -766,11 +742,7 @@ struct Coupling {
         // Linear autocorrelation by zero-padding to >= 2*n-1. Averaging its
         // spectral power before inversion commutes with the two time-domain
         // box filters. Only bins needed by a nonzero release are inverted.
-        int e = 1;
-        while ((1 << e) < 2 * n - 1)
-            ++e;
-        int len = 1 << e;
-        DSPDoubleSplitComplex buf{fft.re, fft.im};
+        const int len = int(std::bit_ceil(unsigned(2 * n - 1)));
         int first = 0, last = H - 1;
         while (first < H && ratio[first] >= .65)
             ++first;
@@ -780,7 +752,6 @@ struct Coupling {
         int half = width / 2, begin = H + first - 2 * half, end = H + last + 2 * half;
         std::fill_n(firstSum, len, 0.);
         std::fill_n(secondSum, len, 0.);
-        const double gain = 1. / (2. * len * width * width);
         for (int r = begin; r <= end; ++r) {
             // Raw power enters at r, first box at r-half, second at r-2*half.
             double* raw = rawRing + ((r - begin) % width) * len;
@@ -789,15 +760,9 @@ struct Coupling {
                     firstSum[i] -= raw[i];
             if (r < 2 * H) {
                 const C* row = r < H ? previous[r] : d[r - H];
-                for (int i = 0; i < n; ++i) {
-                    fft.re[i] = row[i].real();
-                    fft.im[i] = row[i].imag();
-                }
-                for (int i = n; i < len; ++i)
-                    fft.re[i] = fft.im[i] = 0.;
-                vDSP_fft_zipD(fft.rad, &buf, 1, e, kFFTDirection_Forward);
+                fft.forward(row, n, len);
                 for (int i = 0; i < len; ++i) {
-                    raw[i] = sq(fft.re[i]) + sq(fft.im[i]);
+                    raw[i] = norm2(fft.bin(i));
                     firstSum[i] += raw[i];
                 }
             } else
@@ -817,20 +782,7 @@ struct Coupling {
                 std::fill_n(avg, len, 0.);
             int j = r - 2 * half - H;
             if (j < first || ratio[j] >= .65) continue;
-            // The input spectrum is real. vDSP real-forward packs the Nyquist
-            // bin into imag[0] and doubles the result. Conjugate to invert.
-            for (int i = 0; i < len / 2; ++i) {
-                fft.re[i] = secondSum[2 * i];
-                fft.im[i] = secondSum[2 * i + 1];
-            }
-            vDSP_fft_zripD(fft.rad, &buf, 1, e, kFFTDirection_Forward);
-            C z = cis(f.theta[j]), w = z;
-            double v = .5 * fft.re[0];
-            for (int i = 1; i < n; ++i) {
-                v += w.real() * fft.re[i] + w.imag() * fft.im[i];
-                w = prod(w, z);
-            }
-            projected[j] = std::max(0., v * gain);
+            projected[j] = std::max(0., fft.angularPower(secondSum, len, n, f.theta[j], width));
         }
     }
     void release(const Frame& f, const Matrix& d, double weight, Transforms& fft) noexcept {
@@ -1073,8 +1025,8 @@ struct Pressure::Data {
                 }
                 if (first < last) {
                     const double* g = gaussian + K - count + 1 + first;
-                    vDSP_convD(g, 1, instant + count - 1, -1, now + first, 1, last - first, count);
-                    vDSP_convD(g, 1, average + count - 1, -1, then + first, 1, last - first, count);
+                    dsp::convolve(g, instant, count, now + first, last - first);
+                    dsp::convolve(g, average, count, then + first, last - first);
                 }
                 for (int i = first; i < last; ++i) {
                     double scale = std::min(2., std::sqrt(now[i] / (then[i] + 1.e-18)));
