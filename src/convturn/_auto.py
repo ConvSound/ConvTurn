@@ -5,10 +5,10 @@
 from __future__ import annotations
 
 import math
+from numbers import Real
 
 import numpy as np
 
-from . import _stream
 from ._boundary import Boundary
 from ._hybrid import make_processor
 from ._stft import FrameContext, STFTConfig, process_samples
@@ -31,6 +31,9 @@ class NoteCorrection:
                  hop_seconds: float):
         if key not in ROOTS or scale not in SCALES:
             raise ValueError("Unknown key or scale")
+        if not isinstance(strength, Real) or not isinstance(retune_ms, Real):
+            raise TypeError("strength and retune_ms must be real numbers")
+        strength, retune_ms = float(strength), float(retune_ms)
         if not 0 <= strength <= 1:
             raise ValueError("strength must be in [0, 1]")
         if not math.isfinite(retune_ms) or retune_ms < 0:
@@ -71,11 +74,6 @@ def auto_tune(samples: np.ndarray, sample_rate: int, *, key: str = "C",
     control = NoteCorrection(key, scale, strength, retune_ms, analysis_hop / sample_rate)
     if not x.size or strength == 0:
         return x.copy()
-    if (sample_rate in _stream.RATES and (frame_size, analysis_hop) == (2048, 512)
-            and analysis_window == "hann" and synthesis_window in (None, "hann")
-            and harmonic_texture and texture_mix == 1.0 and not limit_frame_peak and enable_gh):
-        y = _stream.render(x.reshape(-1), sample_rate, control=control)
-        return y.astype(np.float32).reshape(x.shape)
     stft = STFTConfig(frame_size, analysis_hop, analysis_hop, analysis_window, synthesis_window)
     renderer = make_processor(
         stft, cents=0, enable_harmonic_texture=harmonic_texture,

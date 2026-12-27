@@ -72,12 +72,9 @@ class PartialDynamics:
         hz = median(c.f_src_hz / k for k, c in group.values()) if group else grid
         orders = {key: k for key, (k, _) in group.items()}
         continuous = False
-        self.clock_event = "reset"
         if hz and self.spacing:
             scale = hz / self.spacing
             continuous = abs(scale - 1) < .08
-            if continuous:
-                self.clock_event = "same"
             if not continuous and self.moving:
                 # Keep k * displacement invariant when the same tracks support
                 # an octave re-indexing. A lone track is insufficient evidence.
@@ -88,7 +85,6 @@ class PartialDynamics:
                     if len(shared) >= 2 and all(orders[i] * factor == self.orders[i] for i in shared):
                         self.displacement *= factor
                         continuous = True
-                        self.clock_event = "octave"
         if continuous:
             step = tau * (interval - 1) * hz * hop / rate
             self.displacement = remainder(self.displacement + step, tau)
@@ -209,10 +205,6 @@ class PartialDynamics:
         self._advance_family(group, grid, ratio - dr / 2, hop, rate)
         self.offsets = {t.track_id: self.offsets[t.track_id] for t in tracks if t.track_id in self.offsets}
 
-        vocal = renderer.vocal
-        if vocal is not None:
-            vocal.prepare(renderer, ctx, nodes, adjusted, self.origins, dr)
-
         origins, low, middle = {}, {}, []
         delta = np.zeros(size)
         for original, gain in voices:
@@ -242,7 +234,6 @@ class PartialDynamics:
         self.origins = origins
         output += delta
 
-        measured = {}
         if full and low:
             measured = _amplitude.fit(frame, nodes, low, rate, window)
             for key, (slope, center) in measured.items():
@@ -255,9 +246,6 @@ class PartialDynamics:
                     phase + track.omega_out * samples
                 )
 
-        if vocal is not None:
-            vocal.anchor_family(self, voices, adjusted, low, measured)
-
         for track, gain in middle:
             offset = self._rotate(track, group, size)
             if offset and track.f_src_hz > 1000:
@@ -268,5 +256,3 @@ class PartialDynamics:
                                          bin_hz, renderer.tracking.death_decay):
             phase = track.phase_out + self.offsets.get(track.track_id, 0.)
             output -= tone(track, gain, phase, window)
-        if vocal is not None:
-            vocal.caps = self.caps

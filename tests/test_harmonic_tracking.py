@@ -56,7 +56,7 @@ class HarmonicTrackingTests(unittest.TestCase):
             return f0, confidence
 
         with patch.object(hybrid, "_estimate_frame_f0_from_candidates", observe):
-            pitch_shift(x, RATE, 1)
+            hybrid.render(x, RATE, cents=100)
         self.assertTrue(grids)
         self.assertAlmostEqual(np.median(grids), 523, delta=2)
 

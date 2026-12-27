@@ -67,11 +67,11 @@ class RenderTests(unittest.TestCase):
             return found
 
         with patch.object(_hybrid, "_recover_low_f0_peaks", collect):
-            pitch_shift(signal + noise, rate, 1)
+            _hybrid.render(signal + noise, rate, cents=100)
             self.assertTrue(observed)
             self.assertNotIn(9, observed)
             observed.clear()
-            pitch_shift(noise, rate, 1)
+            _hybrid.render(noise, rate, cents=100)
             self.assertFalse(observed)
 
 

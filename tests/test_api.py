@@ -26,11 +26,11 @@ def tone():
 
 class PublicAPITests(unittest.TestCase):
     def test_api_surface(self):
-        self.assertEqual(set(convturn.__all__), {"pitch_shift", "auto_tune"})
+        self.assertEqual(set(convturn.__all__), {"pitch_shift", "auto_tune", "Stream"})
         self.assertEqual(list(inspect.signature(pitch_shift).parameters),
                          ["samples", "sample_rate", "semitones"])
         self.assertEqual(list(inspect.signature(auto_tune).parameters),
-                         ["samples", "sample_rate", "key", "scale", "strength", "retune_ms"])
+                         ["samples", "sample_rate", "key", "scale", "strength", "retune_ms", "mode"])
 
     def test_semitone_mapping(self):
         x = tone()

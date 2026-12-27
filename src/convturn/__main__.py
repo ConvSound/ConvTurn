@@ -24,7 +24,9 @@ def main() -> None:
     auto.add_argument("--key", choices=ROOTS, default="C")
     auto.add_argument("--scale", choices=SCALES, default="chromatic")
     auto.add_argument("--strength", type=float, default=1.0, help="0 (dry) to 1 (full)")
-    auto.add_argument("--retune-ms", type=float, default=80.0, help="smoothing time in ms (default: 80)")
+    auto.add_argument("--mode", choices=("speech", "singing"), default="speech",
+                      help="speech (default) or singing (44.1 or 48 kHz)")
+    auto.add_argument("--retune-ms", type=float, help="smoothing in ms (speech 80, singing 14)")
     args = parser.parse_args()
     try:
         if args.output.exists() or args.output.is_symlink():
@@ -35,7 +37,7 @@ def main() -> None:
         else:
             y = auto_tune(
                 x, rate, key=args.key, scale=args.scale,
-                strength=args.strength, retune_ms=args.retune_ms,
+                strength=args.strength, retune_ms=args.retune_ms, mode=args.mode,
             )
         write_wav_file(args.output, y, rate, channels, width)
     except (OSError, wave.Error, ValueError, TypeError, EOFError) as exc:

@@ -24,18 +24,19 @@ byte-for-byte copies of the original WAVs with new filenames.
 
 ## Processing by Zeng Cheng, 2026
 
-ConvTurn 0.3.0 rendered the four processed examples directly from the two
-unchanged VocalSet inputs above. Both modes use grouped harmonic shifting
-and adjust the levels of shifted harmonics using neighboring spectral peaks.
+ConvTurn 0.8.0 processed each take in two ways.
 
 - `male-plus1.wav` and `female-plus1.wav` raise the pitch by one semitone.
-- `male-auto.wav` and `female-auto.wav` apply chromatic pitch correction
-  at full strength with an 80 ms smoothing time. Auto adjusts phase and level in
-  selected overlaps between corrected and dry audio to reduce cancellation.
+- `male-auto.wav` and `female-auto.wav` use Singing mode to correct the
+  center of each note toward the nearest chromatic pitch (A4 = 440 Hz)
+  at full strength with a 14 ms smoothing time.
 
-[The rendering script](../render.py) preserves the original 44.1 kHz
-sample rate, mono channel and sample count. It rounds the internal mix to
-16-bit PCM, checks for clipping and applies no loudness adjustment.
+[The rendering script](../render.py) reads the original mono PCM16 inputs.
+ConvTurn resamples each take from 44.1 to 48 kHz, processes 256 samples
+at a time, then resamples back to 44.1 kHz and trims to the original
+sample count. Both conversions use SciPy’s polyphase resampler. The script
+rounds the returned float32 samples to PCM16 and checks for clipping.
+No gain adjustment was applied.
 
 Use of these recordings does not imply endorsement by the singers or
 dataset creators.

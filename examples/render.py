@@ -8,8 +8,7 @@ from pathlib import Path
 import numpy as np
 from scipy.io import wavfile
 
-from convturn._auto import NoteCorrection
-from convturn._stream import HOP, render
+from convturn import auto_tune, pitch_shift
 
 
 def save(path: Path, rate: int, samples: np.ndarray) -> None:
@@ -33,11 +32,9 @@ def main() -> None:
     for voice in ("male", "female"):
         rate, pcm = wavfile.read(source / f"{voice}.wav")
         x = pcm.astype(np.float32) / 32768.0
-        # Quantize the renderer output once, before the public API's float32 cast.
-        shifted = render(x, rate, pitch_ratio=2 ** (1 / 12))
+        shifted = pitch_shift(x, rate, semitones=1)
         save(args.output / f"{voice}-plus1.wav", rate, shifted)
-        control = NoteCorrection("C", "chromatic", 1., 80., HOP / rate)
-        tuned = render(x, rate, control=control)
+        tuned = auto_tune(x, rate, mode="singing")
         save(args.output / f"{voice}-auto.wav", rate, tuned)
 
 

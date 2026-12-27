@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from convturn import auto_tune, pitch_shift
+from convturn import _auto, auto_tune, pitch_shift
 from convturn._auto import NoteCorrection
 from convturn._hybrid import cents_to_ratio, make_processor, render
 from convturn._stft import FrameContext, STFTConfig, process_samples
@@ -199,7 +199,7 @@ class DynamicHybridTests(unittest.TestCase):
             return note.cents
 
         with patch.object(NoteCorrection, "update", control):
-            y = auto_tune(x, SR)
+            y = _auto.auto_tune(x, SR)
         self.assertGreater(np.max(abs(y[12*HOP:15*HOP] - x[12*HOP:15*HOP])), .1)
         for i in (15, 17):
             span = slice(i * HOP, (i + 1) * HOP)

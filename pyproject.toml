@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "convturn"
 dynamic = ["version"]
-description = "Monophonic vocal pitch shifting and scale correction with IF-domain partial resynthesis"
+description = "Pitch shifting and automatic pitch correction for solo vocals, in clips or 48 kHz streams"
 readme = "README.md"
 authors = [{name = "Zeng Cheng", email = "zengcheng_cn@outlook.com"}]
 requires-python = ">=3.11"
