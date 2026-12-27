@@ -1,0 +1,73 @@
+/* Copyright (C) 2026 Zeng Cheng · GPL-3.0-only */
+:root {
+  --ink: #121314;
+  --paper: #f6f6f2;
+  --gray: #565954;
+  --rule: #b9bbb7;
+  --signal: #f44120;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+body { background: var(--paper); margin: 0; color: var(--ink); font: 16px/1.5 "Helvetica Neue", Helvetica, Arial, sans-serif; }
+main { max-width: 1080px; padding: 0 clamp(18px, 5vw, 60px); margin: auto; }
+header, .title, .readout, .transport, footer { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+header { border-bottom: 1px solid var(--ink); padding: 32px 0 24px; }
+.meta, small, #setting, .readout, .transport, #status { font: 13px/1.5 var(--mono); }
+.meta, #status { color: var(--gray); }
+.title { margin: 40px 0 22px; align-items: flex-end; flex-wrap: wrap; }
+h1 { margin: 6px 0 0; font-size: clamp(27px, 4vw, 43px); line-height: 1.04; letter-spacing: -.045em; }
+button { font: inherit; background: none; border: none; color: inherit; padding: 0; cursor: pointer; }
+button:disabled { cursor: default; opacity: .5; }
+button:focus-visible, .wave:focus-within { outline: 2px solid var(--signal); outline-offset: 3px; }
+.switch { display: flex; border: 1px solid var(--ink); font-size: 14px; }
+.switch button { padding: 6px 15px; }
+.switch [aria-pressed=true] { background: var(--ink); color: var(--paper); }
+.panel { background: var(--ink); color: var(--paper); padding: 16px 26px 20px; }
+#time { font-size: 30px; letter-spacing: -.06em; }
+#duration { color: var(--rule); margin-left: 10px; }
+#setting { display: flex; gap: 10px; align-items: center; text-align: right; }
+#setting::before, #modes [aria-pressed=true] small::after {
+  content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--signal); display: inline-block;
+}
+.wave { position: relative; height: clamp(104px, 15vw, 165px); margin: 14px 0 20px; }
+.wave > * { position: absolute; inset: 0; }
+canvas, #seek { width: 100%; height: 100%; }
+#seek { opacity: 0; margin: 0; cursor: crosshair; }
+#cursor { width: 2px; background: var(--signal); pointer-events: none; }
+#cursor::before { content: ""; position: absolute; border: 5px solid transparent; border-top-color: var(--signal); left: -4px; }
+#loop-band { display: none; background: #f4412017; border-inline: 1px solid var(--signal); }
+.transport { border-top: 1px solid var(--gray); padding-top: 16px; flex-wrap: wrap; }
+.transport button { min-height: 36px; padding: 0 8px; }
+#play { background: var(--paper); color: var(--ink); min-width: 88px; font-weight: 700; }
+#loops { margin-left: auto; display: flex; gap: 8px; }
+#loop { border: 1px solid var(--gray); min-width: 70px; }
+#loop[aria-pressed=true] { border-color: var(--signal); box-shadow: inset 0 -3px var(--signal); }
+#modes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--rule); border: 1px solid var(--rule); border-top: none; }
+#modes button { text-align: left; padding: 16px 18px 20px; background: var(--paper); display: flex; flex-direction: column; }
+#modes button:hover { background: #eeeee9; }
+#modes [aria-pressed=true] { box-shadow: inset 0 -4px var(--signal); background: white; }
+small { width: 100%; color: var(--gray); display: flex; align-items: center; justify-content: space-between; }
+strong { display: block; font-size: 22px; margin-top: 8px; letter-spacing: -.04em; }
+#modes button span { font-size: 13px; color: var(--gray); }
+#status { min-height: 3em; margin: 18px 0; }
+footer { border-top: 1px solid var(--rule); padding: 18px 0 26px; align-items: flex-start; }
+footer p { font-size: 12px; max-width: 545px; margin: 0; color: var(--gray); }
+a { color: inherit; text-underline-offset: 2px; }
+@media(max-width: 710px) {
+  header { padding: 22px 0 16px; }
+  header img { width: 136px; }
+  .meta, #status, .transport, #setting { font-size: 11px; }
+  .title { margin: 22px 0 16px; }
+  .panel { padding: 10px 14px 14px; }
+  #time { font-size: 22px; }
+  #duration { font-size: 11px; margin-left: 6px; }
+  #play { min-width: 60px; }
+  .transport, #loops { gap: 4px; }
+  #loop { min-width: 48px; }
+  .transport button { padding: 0 5px; }
+  #modes { grid-template-columns: repeat(2, 1fr); }
+  #modes button { padding: 10px 12px 15px; }
+  strong { margin: 0; font-size: 19px; }
+  #modes button span { font-size: 12px; }
+  footer { flex-direction: column; }
+}

@@ -8,3 +8,7 @@ dist/
 .DS_Store
 *.wav
 !examples/audio/*.wav
+cmake-build-*/
+CMakeUserPresets.json
+*.vst3/
+/player.html

@@ -5,7 +5,7 @@
 from functools import lru_cache
 
 import numpy as np
-from scipy.linalg import solve
+from scipy.linalg.lapack import dposv
 from scipy.ndimage import map_coordinates
 
 from ._closure import bridge
@@ -94,6 +94,75 @@ def _distribution():
 MODULATION_WEIGHTS = _distribution()
 
 
+# Differences between three consecutive turns give two sets of observations.
+# Conjugate harmonics share a prior. In a centered phase basis the sum and
+# difference split into even/odd subspaces with no cross-covariance.
+_MID = len(CENTERS) // 2
+_HALF = len(CENTERS) * len(MOD) // 2
+
+
+@lru_cache(maxsize=1)
+def _folded_tables():
+    """Precompute the two real normal matrices per modulation center."""
+    model, _ = dictionary()
+    eye = np.eye(len(M))
+    rotation = np.diag(np.exp(-1j * np.pi * (1.0 - 1.0 / len(D)) * M))
+    pair = np.block([[rotation, rotation], [-1j * rotation, 1j * rotation]]) / np.sqrt(2.0)
+    positive = eye[M > 0]
+    negative = positive[:, ::-1]
+    even = np.vstack([eye[M == 0], (positive + negative) / np.sqrt(2.0)])
+    odd = (positive - negative) / np.sqrt(2.0)
+    a, b = np.zeros_like(even), np.zeros_like(odd)
+    basis = np.block([[even, a], [b, odd], [odd, b], [a, even]]) @ pair
+
+    # Strip the common phase of each positive-frequency column. The zero
+    # column vanishes in cycle differences, and negative partners are conjugate.
+    nu = (CENTERS[:, None] + MOD).ravel()[_HALF + 1 :]
+    phase = 1j * np.exp(1j * np.pi * (3.0 - 1.0 / len(D)) * nu)
+    real_model = (basis @ model[:, _HALF + 1 :]) * phase
+    if np.max(abs(real_model.imag)) > 1e-12 or not np.allclose(
+        MODULATION_WEIGHTS, MODULATION_WEIGHTS[::-1], atol=1e-15, rtol=0.0
+    ):
+        raise ValueError("modulation dictionary does not support real folding")
+    rows = real_model.real.reshape(2, len(M), -1)
+    prior = np.tile(MODULATION_WEIGHTS, len(CENTERS))[_HALF + 1 :]
+    bins = np.repeat(CENTERS, len(MOD))[_HALF + 1 :]
+    lower = np.tril_indices(len(M))
+    template = []
+    for center in range(_MID + 1):
+        group = bins == center
+        part = rows[:, :, group]
+        gram = (part * (2.0 * prior[group])) @ part.swapaxes(1, 2)
+        template.append(gram[:, lower[0], lower[1]].ravel())
+    cov = np.ascontiguousarray(rows.swapaxes(1, 2) * prior[:, None])
+    return basis, np.array(template), lower, cov, phase
+
+
+def _recover(obs, power):
+    """Recover all sidebands from a real signal and its symmetric power."""
+    basis, table, lower, cov, phase = _folded_tables()
+    projected = basis @ obs
+    paired = 0.5 * (power[_MID:] + power[_MID::-1])
+    n = len(M)
+    gram = np.empty((2, n, n))
+    gram[:, lower[0], lower[1]] = (paired @ table).reshape(2, -1)
+    diag = np.arange(n)
+    gram[:, diag, diag] += 0.015
+
+    def solve(g, y):
+        # Only the lower triangle is initialized. Its transpose is Fortran
+        # contiguous and can be factored in place using the upper triangle.
+        _, x, info = dposv(g.T, y, lower=0, overwrite_a=True)
+        if info:
+            raise np.linalg.LinAlgError(f"modulation solve failed (info={info})")
+        return x
+
+    a = cov[0] @ solve(gram[0], projected[:n].real)
+    b = cov[1] @ solve(gram[1], projected[n:].imag)
+    positive = (a + 1j * b) * phase * np.repeat(paired, len(MOD))[-_HALF:]
+    return np.concatenate((positive[::-1].conj(), [0j], positive))
+
+
 def read(x, phase):
     # One common set of observations for all queries in this completed block.
     end = phase[-1]
@@ -102,15 +171,11 @@ def read(x, phase):
     turns = map_coordinates(x, [u], order=5, mode="mirror").reshape(3, -1)
     coef = np.fft.ifft(turns, axis=1)
     obs = np.diff(coef[:, M], axis=0).ravel()
-    model, captured = dictionary()
+    _, captured = dictionary()
     change = np.diff(turns, axis=0).ravel() * WIN
     energy = abs(np.fft.ifft(change)[2 * CENTERS]) ** 2
     power = 0.025 + energy / (energy.max() + 1.0e-16)
-    variance = np.outer(power, MODULATION_WEIGHTS).ravel()
-    cov = model.conj().T * variance[:, None]
-    gram = model @ cov
-    gram.flat[:: len(gram) + 1] += 0.015
-    components = cov @ solve(gram, obs, assume_a="pos", check_finite=False)
+    components = _recover(obs, power)
     # Preserve measured central orders. Estimate only the off-center part;
     # replacing the entire Fourier integral would remove stationary carriers.
     carrier = coef[0, K] - components @ captured

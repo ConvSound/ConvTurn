@@ -11,7 +11,7 @@ from . import _auto, _hybrid
 from .streaming import Stream, _FILE_RATES, _render
 
 __all__ = ["pitch_shift", "auto_tune", "Stream"]
-__version__ = "0.8.0"
+__version__ = "0.9.0"
 
 
 def _analysis_geometry(sample_rate: int) -> tuple[int, int]:

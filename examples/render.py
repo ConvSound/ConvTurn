@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Zeng Cheng
 # SPDX-License-Identifier: GPL-3.0-only
-"""Recreate the two listening comparisons from the bundled PCM inputs."""
+"""Recreate the listening comparisons from the bundled PCM inputs."""
 
 import argparse
 from pathlib import Path
@@ -9,6 +9,7 @@ import numpy as np
 from scipy.io import wavfile
 
 from convturn import auto_tune, pitch_shift
+from python.controls import c_major, pitch_curve
 
 
 def save(path: Path, rate: int, samples: np.ndarray) -> None:
@@ -36,6 +37,10 @@ def main() -> None:
         save(args.output / f"{voice}-plus1.wav", rate, shifted)
         tuned = auto_tune(x, rate, mode="singing")
         save(args.output / f"{voice}-auto.wav", rate, tuned)
+        if voice == "male":
+            save(args.output / "male-curve.wav", rate, pitch_curve(x, rate))
+        else:
+            save(args.output / "female-major.wav", rate, c_major(x, rate))
 
 
 if __name__ == "__main__":

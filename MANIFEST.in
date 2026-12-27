@@ -1,2 +1,6 @@
 include CITATION.cff CONTRIBUTING.md
 prune examples
+prune cpp
+prune plugins
+prune docs
+prune tools

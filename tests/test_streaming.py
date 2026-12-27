@@ -33,6 +33,20 @@ def assert_same_render(a, b):
 
 
 class StreamTests(unittest.TestCase):
+    def test_reset_preserves_settings(self):
+        audio = voice()[:14]
+        for mode in ("pitch", "speech", "singing"):
+            options = {} if mode == "pitch" else dict(
+                key="Bb", scale="minor", strength=0.6, retune_ms=32.0
+            )
+            stream = Stream(mode, **options)
+            ratio = 1.08 if mode == "pitch" else None
+            reference = np.concatenate([stream.process(x, ratio) for x in audio])
+            stream.process(audio[0], ratio, bypass=True)
+            stream.reset()
+            replay = np.concatenate([stream.process(x, ratio) for x in audio])
+            assert_same_render(reference, replay)
+
     def test_control_prefix(self):
         stream = Stream()
         blocks = voice()

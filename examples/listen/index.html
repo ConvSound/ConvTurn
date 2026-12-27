@@ -1,0 +1,66 @@
+<!doctype html>
+<!-- Copyright (C) 2026 Zeng Cheng, GPL-3.0-only. Recordings credited below. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>ConvTurn · Listening room</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <img width="206" src="../../plugins/vst3/editor/art/ConvTurn.svg" alt="ConvTurn">
+    <span class="meta">Listening room &nbsp; / &nbsp; 0.9.0</span>
+  </header>
+  <div class="title">
+    <div>
+      <div class="meta" id="singer">M3 &nbsp; / &nbsp; Tenor</div>
+      <h1>Row, Row, Row Your Boat</h1>
+    </div>
+    <div class="switch" role="group" aria-label="Singer">
+      <button id="male" aria-pressed="true">Tenor</button>
+      <button id="female" aria-pressed="false">Soprano</button>
+    </div>
+  </div>
+  <div class="panel">
+    <div class="readout">
+      <div><span id="time">0.00</span><span id="duration"></span></div>
+      <span id="setting">Original</span>
+    </div>
+    <div class="wave">
+      <canvas id="wave" aria-hidden="true"></canvas>
+      <div id="loop-band"></div>
+      <div id="cursor"></div>
+      <input type="range" min="0" max="1" step="0.001" value="0" id="seek" aria-label="Playback position in seconds" disabled>
+    </div>
+    <div class="transport">
+      <button id="play" disabled>Play</button>
+      <button id="start" disabled>Restart</button>
+      <div id="loops" role="group" aria-label="Loop a passage">
+        <button id="in" disabled>Set in</button>
+        <button id="out" disabled>Set out</button>
+        <button id="loop" aria-pressed="false" disabled>Loop</button>
+      </div>
+    </div>
+  </div>
+  <div id="modes" role="group" aria-label="Compare recordings">
+    <button aria-pressed="true"><small>01</small><strong>Original</strong><span>Dry vocal</span></button>
+    <button aria-pressed="false"><small>02</small><strong>Pitch</strong><span>+1 semitone</span></button>
+    <button aria-pressed="false"><small>03</small><strong>Auto</strong><span>Chromatic · 100% · 14 ms</span></button>
+    <button aria-pressed="false"><small>04</small><strong id="extra">Pitch curve</strong><span id="detail">−2 to +2 semitones</span></button>
+  </div>
+  <p role="status" id="status">Loading recordings…</p>
+  <footer>
+    <img width="155" src="../../plugins/vst3/editor/art/ConvSound-Studio.svg" alt="ConvSound Studio">
+    <p>Recordings from <a href="https://doi.org/10.5281/zenodo.1442513">VocalSet 1.2</a>
+      by Julia Wilkins, Prem Seetharaman, Alison Wahl and Bryan Pardo.
+      Pitch shifting and correction by Zeng Cheng, 2026.
+      Audio licensed under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.
+      <a href="https://github.com/ConvSound/ConvTurn">Source code</a>.</p>
+  </footer>
+</main>
+<script id="audio" type="application/json">{}</script>
+<script src="player.js"></script>
+</body>
+</html>

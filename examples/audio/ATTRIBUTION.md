@@ -1,6 +1,6 @@
 # Audio credits and processing
 
-All six WAV files in this directory are distributed under the
+All eight WAV files in this directory are distributed under the
 [Creative Commons Attribution 4.0 International license (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/),
 separately from the code. Retain appropriate credit, link to the license
 and indicate changes when sharing the recordings or your adaptations.
@@ -24,12 +24,17 @@ byte-for-byte copies of the original WAVs with new filenames.
 
 ## Processing by Zeng Cheng, 2026
 
-ConvTurn 0.8.0 processed each take in two ways.
+ConvTurn 0.9.0 renders three comparisons for each take. The first two
+match the original 0.8.0 renders byte for byte in the example environment.
 
 - `male-plus1.wav` and `female-plus1.wav` raise the pitch by one semitone.
 - `male-auto.wav` and `female-auto.wav` use Singing mode to correct the
   center of each note toward the nearest chromatic pitch (A4 = 440 Hz)
   at full strength with a 14 ms smoothing time.
+- `male-curve.wav` follows a continuous pitch curve over one full sine
+  cycle, going from unison to +2 semitones, through unison to −2 and back.
+- `female-major.wav` uses Singing mode in C major at 70% strength with
+  40 ms smoothing.
 
 [The rendering script](../render.py) reads the original mono PCM16 inputs.
 ConvTurn resamples each take from 44.1 to 48 kHz, processes 256 samples

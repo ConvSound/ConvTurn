@@ -37,13 +37,18 @@ granted to recipients under the GPL.
 - **Your recordings:** Processing your recordings with ConvTurn does not by
   itself place the resulting audio under the GPL. Rights in the source
   material still apply.
-- **Demo recordings:** The six WAVs in the Git repository and its GitHub
+- **Demo recordings:** The eight WAVs in the Git repository and its GitHub
   source archives are distributed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
   See [audio credits and changes](https://github.com/ConvSound/ConvTurn/blob/main/examples/audio/ATTRIBUTION.md).
   Neither the Python source distribution (sdist) nor the wheel contains
   these recordings.
 - Dependencies and third-party works retain their own licenses. A ConvTurn
   commercial license does not relicense third-party materials.
-- Names and logos: see [TRADEMARKS.md](TRADEMARKS.md).
+- The optional VST3 build uses Steinberg's
+  [VST3 SDK](https://github.com/steinbergmedia/vst3sdk/blob/v3.8.1_build_84/LICENSE.txt).
+  The SDK is fetched separately. The build includes its MIT license in the
+  plug-in and preview app resources.
+- The editor graphics and example player use ConvTurn and ConvSound Studio
+  marks. See [TRADEMARKS.md](TRADEMARKS.md) for branding guidance.
 - Citation in papers and technical documentation is appreciated, not a
   condition of the code license. Citation does not replace required notices.

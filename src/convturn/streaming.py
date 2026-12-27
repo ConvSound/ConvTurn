@@ -18,7 +18,7 @@ class Stream:
 
     Use mode="pitch" for external ratios, "singing" to tune around the
     center of a sung note, or "speech" to follow the observed pitch.
-    Start a new stream for each independent input.
+    Use a new stream or reset the existing one for each independent input.
     """
 
     block_size = H
@@ -45,6 +45,13 @@ class Stream:
                 correction = GlideCorrection(correction)
         else:
             raise ValueError("mode must be pitch, singing or speech")
+        self._processor = Processor(correction)
+
+    def reset(self) -> None:
+        """Discard audio, tracking and phase history, keeping the same settings."""
+        correction = self._processor.correct
+        if correction is not None:
+            correction.update(None)
         self._processor = Processor(correction)
 
     def process(
