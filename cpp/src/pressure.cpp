@@ -655,11 +655,13 @@ struct Joining {
         turns = origin = 0.;
         std::fill_n(power, 3, 0.);
     }
-    void rotate(Frame& f, const bool* mask) noexcept {
-        for (int t = 0; t < H; ++t) {
+    double elapsed = 0.;
+    void rotate(Frame& f, const bool* mask, int first, int stop) noexcept {
+        if (!first) elapsed = 0.;
+        for (int t = first; t < stop; ++t) {
             powers(f.w[t], f.n, cis(f.theta[t]));
         }
-        if (f.birth >= 0) {
+        if (!first && f.birth >= 0) {
             expire();
             double f0 = mean(f.frequency);
             for (int i = 0; i < f.n; ++i)
@@ -674,9 +676,8 @@ struct Joining {
             ++len;
         }
         int begin = std::max(0, f.birth);
-        double elapsed = 0.;
         const double pole = std::exp(-1. / 32.);
-        for (int j = begin; j < H; ++j) {
+        for (int j = std::max(begin, first); j < stop; ++j) {
             C launch{}, shared{};
             for (int k = 0; k < len; ++k) {
                 int i = fresh[k];
@@ -702,6 +703,7 @@ struct Joining {
             }
             elapsed += f.hz[j];
         }
+        if (stop != H) return;
         samples += H - begin;
         turns += elapsed / SR;
         if (turns >= 1.6) expire();
@@ -737,29 +739,41 @@ struct Coupling {
         }
         size += H;
     }
-    void angular(const Frame& f, const Matrix& d, int width, Transforms& fft) noexcept {
+    // Resume the two box filters at the next unconsumed padded input row.
+    // The release scan is separate and resumes at the next output row.
+    int nextRow = 0, onset = 0, lastAngle = 0;
+    int scanned = 0, releaseCount = 0, releaseWidth = 0;
+    double releaseTiny = 0., releaseWeight = 0.;
+    bool needAngles = false;
+    void angular(const Frame& f, const Matrix& d, int width, Transforms& fft,
+                 int copied, int stop) noexcept {
         int n = std::min(previousN, f.n);
         // Linear autocorrelation by zero-padding to >= 2*n-1. Averaging its
         // spectral power before inversion commutes with the two time-domain
         // box filters. Only bins needed by a nonzero release are inverted.
         const int len = int(std::bit_ceil(unsigned(2 * n - 1)));
-        int first = 0, last = H - 1;
-        while (first < H && ratio[first] >= .65)
-            ++first;
-        if (first == H) return;
-        while (last > first && ratio[last] >= .65)
-            --last;
-        int half = width / 2, begin = H + first - 2 * half, end = H + last + 2 * half;
-        std::fill_n(firstSum, len, 0.);
-        std::fill_n(secondSum, len, 0.);
-        for (int r = begin; r <= end; ++r) {
+        const int first = onset;
+        const int half = width / 2, begin = H + first - 2 * half;
+        if (stop <= first) return;
+        const int end = H + std::min(lastAngle, stop - 1) + 2 * half;
+        if (nextRow == begin) {
+            std::fill_n(firstSum, len, 0.);
+            std::fill_n(secondSum, len, 0.);
+        }
+        for (; nextRow <= end; ++nextRow) {
+            const int r = nextRow;
             // Raw power enters at r, first box at r-half, second at r-2*half.
             double* raw = rawRing + ((r - begin) % width) * len;
             if (r >= begin + width)
                 for (int i = 0; i < len; ++i)
                     firstSum[i] -= raw[i];
             if (r < 2 * H) {
-                const C* row = r < H ? previous[r] : d[r - H];
+                // Before onset we may have saved current, uncoloured rows
+                // [0,copied) over the old ones. Old indices used here start at
+                // H+onset-2*half >= onset+2. Once started, the first slice
+                // consumes every old row; subsequent r always exceed H.
+                const C* row = r < H ? previous[r] :
+                               r - H < copied ? previous[r - H] : d[r - H];
                 fft.forward(row, n, len);
                 for (int i = 0; i < len; ++i) {
                     raw[i] = norm2(fft.bin(i));
@@ -785,7 +799,7 @@ struct Coupling {
             projected[j] = std::max(0., fft.angularPower(secondSum, len, n, f.theta[j], width));
         }
     }
-    void release(const Frame& f, const Matrix& d, double weight, Transforms& fft) noexcept {
+    void startRelease(const Frame& f, double weight) noexcept {
         int m = f.m;
         phaseAfterSum(f.path, m, phase);
         int count = std::min(size, m);
@@ -831,9 +845,29 @@ struct Coupling {
                 loss[j] = ramp((.9 - ratio[j]) / .4) * std::max(0., 1. - std::sqrt(r));
             }
         }
-        if (needsAngular) angular(f, d, width, fft);
-        cursor = 0;
-        for (int j = 0; j < H; ++j) {
+        releaseCount = count;
+        releaseWidth = width;
+        releaseTiny = tiny;
+        releaseWeight = weight;
+        scanned = 0;
+        needAngles = needsAngular;
+        if (needAngles) {
+            onset = 0;
+            lastAngle = H - 1;
+            while (onset < H && ratio[onset] >= .65) ++onset;
+            while (lastAngle > onset && ratio[lastAngle] >= .65) --lastAngle;
+            nextRow = H + onset - 2 * (width / 2);
+        }
+    }
+    void releaseRows(const Frame& f, const Matrix& d, Transforms& fft,
+                     int first, int stop) noexcept {
+        const int count = releaseCount;
+        const double weight = releaseWeight, tiny = releaseTiny;
+        const double* t = phase + f.m - count;
+        const double *low = groups[0] + size - count, *high = groups[1] + size - count;
+        int& cursor = scanned;
+        if (needAngles) angular(f, d, releaseWidth, fft, first, stop);
+        for (int j = first; j < stop; ++j) {
             double q = findAt(u[H + j], t, count, cursor);
             double a = lerpAt(low, q, count), b = lerpAt(high, q, count);
             double c = low[count - H + j], e = high[count - H + j];
@@ -858,19 +892,23 @@ struct Coupling {
             goal[j] += weight * value;
         }
     }
-    void support(Frame& f, const Matrix& uncolored, double weight, Transforms& fft) noexcept {
-        append(uncolored, f.n);
-        std::fill_n(goal, H, 1.);
-        double sum = 0.;
-        for (int i = 0; i < f.m - 2 * H; ++i)
-            sum += f.path[i];
-        if (weight && previousN && sum >= SR) release(f, uncolored, weight, fft);
+    void support(Frame& f, const Matrix& uncolored, double weight, Transforms& fft,
+                 int first, int stop) noexcept {
+        if (!first) {
+            append(uncolored, f.n);
+            std::fill_n(goal, H, 1.);
+            double sum = 0.;
+            for (int i = 0; i < f.m - 2 * H; ++i) sum += f.path[i];
+            releaseCount = 0;
+            if (weight && previousN && sum >= SR) startRelease(f, weight);
+        }
+        if (releaseCount) releaseRows(f, uncolored, fft, first, stop);
         double decay = std::exp(-1. / 22.);
-        for (int t = 0; t < H; ++t) {
+        for (int t = first; t < stop; ++t) {
             std::copy_n(uncolored[t], f.n, previous[t]);
             f.keep[t] = tail = decay * tail + (1. - decay) * goal[t];
         }
-        previousN = f.n;
+        if (stop == H) previousN = f.n;
     }
 };
 
@@ -1191,16 +1229,28 @@ void Pressure::rebind(Frame& f, int a, int b) noexcept {
 void Pressure::prepare(Frame& f, double returning) noexcept {
     p->prepare(f, returning);
 }
+
+bool Pressure::needsOnlyLastFallback(const Frame& f) const noexcept {
+    // Revisit::select returns the input path at age >= 6. No revision,
+    // startup, forced hold or negative frequency: the centre-relative
+    // phase is increasing. This exactly reproduces row zero's readiness.
+    if (!f.live || f.restart || f.revisionLen || p->h.hold || !(p->h.cycles >= 6.)) return false;
+    double sum = 0.;
+    for (int j = 0; j < f.m - H; ++j) sum += f.path[j];
+    for (int j = f.m - H; j < f.m; ++j)
+        if (!(f.path[j] >= 0.)) return false;
+    return ramp((sum / SR - 1.) / .2) == 1.;
+}
 void Pressure::estimate(Frame& f) noexcept {
     p->project(f);
     double f0 = mean(f.hz);
     p->blend(f, f0);
     p->evidence(f, f0);
 }
-void Pressure::rotate(Frame& f) noexcept {
-    p->h.joining.rotate(f, p->mask);
+void Pressure::rotate(Frame& f, int first, int stop) noexcept {
+    p->h.joining.rotate(f, p->mask, first, stop);
 }
-void Pressure::support(Frame& f, const Matrix& uncolored, double weight) noexcept {
-    p->coupling.support(f, uncolored, weight, p->projector.fft);
+void Pressure::support(Frame& f, const Matrix& uncolored, double weight, int first, int stop) noexcept {
+    p->coupling.support(f, uncolored, weight, p->projector.fft, first, stop);
 }
 } // namespace convturn

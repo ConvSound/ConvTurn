@@ -7,7 +7,7 @@
 #include "pluginterfaces/base/keycodes.h"
 
 namespace ctplugin {
-constexpr int width = 832, height = 448;
+constexpr int width = 832, height = 568;
 }
 
 // The NSView belongs to the SDK EditorView while attached. Nothing in AppKit

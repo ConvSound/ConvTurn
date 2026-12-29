@@ -198,10 +198,10 @@ inline VSTGUI::SharedPointer<VSTGUI::CGraphicsPath> createMarks(VSTGUI::CDrawCon
         for (double offset : offsets) glyph(*text++, x + offset * scale, y, scale);
     };
     word("ConvTurn", {0, 96, 177.5, 249, 306, 370, 446, 499.5}, 40, 28 + 2*product, product);
-    glyph('&', 40, 399 + 1.528163 * studio, .76408163265 * studio);
-    word("ConvSound", {0, 96, 177.5, 249, 323, 411, 492.5, 568.5, 643},
-         40 + 134.555918 * studio, 399 + 6 * studio, studio);
-    word("Studio", {0, 85, 136, 209, 291, 316.5}, 40 + 882.555918 * studio, 399 + 6 * studio, studio);
+    glyph('&', 40, 519 + 1.528163 * studio, .76408163265 * studio);
+    word("ConvSound", {0, 96, 177.5, 249, 323, 411, 492.5, 568.5, 643}, 40 + 134.555918 * studio,
+         519 + 6 * studio, studio);
+    word("Studio", {0, 85, 136, 209, 291, 316.5}, 40 + 882.555918 * studio, 519 + 6 * studio, studio);
     return path;
 }
 } // namespace design

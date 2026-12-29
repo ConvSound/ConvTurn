@@ -2,11 +2,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "public.sdk/source/vst/vsteditcontroller.h"
+#include <string>
 #include <vector>
 
 namespace ctplugin {
 inline constexpr char rateMessage[] = "ConvTurnRT/SetupRate";
+inline constexpr char setupCleared[] = "ConvTurnRT/SetupCleared";
 inline constexpr char rateKey[] = "Hz";
+inline constexpr char channelsKey[] = "Channels";
+
+// Without a setup notification only advertise capabilities. The processor
+// owns the current rate and bus layout, neither belongs to preset state.
+struct StreamInfo {
+    std::string details = "Supports 44.1, 48, 88.2 and 96 kHz     /     Mono or stereo";
+    bool dryOnly = false;
+    bool operator==(const StreamInfo&) const = default;
+};
 
 // The host calls IEditController on its UI thread. Keep the editor bridge
 // here, outside the processor, with no polling or shared audio state.
@@ -23,7 +34,7 @@ class NativeController : public Steinberg::Vst::EditController {
     void editorAttached(Steinberg::Vst::EditorView*) override;
     void editorRemoved(Steinberg::Vst::EditorView*) override;
     bool dark() const { return dark_; }
-    double rate() const { return rate_; } // Zero means no setup message received.
+    const StreamInfo& streamInfo() const { return stream_; }
     void toggleAppearance();
 
   private:
@@ -33,6 +44,6 @@ class NativeController : public Steinberg::Vst::EditController {
     static void refreshView(Steinberg::Vst::EditorView* view);
     void refreshViews();
     bool dark_ = false;
-    double rate_ = 0.;
+    StreamInfo stream_;
 };
 } // namespace ctplugin

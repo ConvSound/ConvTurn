@@ -6,6 +6,7 @@
 #include "../../ids.hpp"
 #include "vstgui/lib/cframe.h"
 #include "vstgui/lib/cgraphicspath.h"
+#include "vstgui/lib/cvstguitimer.h"
 #include "vstgui/lib/events.h"
 #include "vstgui/lib/platform/common/generictextedit.h"
 
@@ -28,7 +29,24 @@ class Panel final : public VSTGUI::CView, public VSTGUI::IKeyboardHook,
     void onKeyboardEvent(VSTGUI::KeyboardEvent& event, VSTGUI::CFrame* frame) override;
 
   private:
-    enum Part { Knob, Minus, Plus, Reset, Manual, Singing, Speech, Switch, Theme, Value, Empty };
+    enum Part {
+        Knob,
+        Minus,
+        Plus,
+        Reset,
+        Manual,
+        Singing,
+        Speech,
+        Switch,
+        Theme,
+        Value,
+        Root,
+        Chromatic,
+        Major,
+        Minor,
+        Amount,
+        Empty
+    };
     struct Placement {
         VSTGUI::CRect area;
         Steinberg::Vst::ParamID parameter;
@@ -40,9 +58,8 @@ class Panel final : public VSTGUI::CView, public VSTGUI::IKeyboardHook,
     bool dryOnly() const;
     void hover(Part part);
     void activate(Part part);
-    bool set(Steinberg::Vst::ParamID parameter, double normalized, bool drag = false);
-    bool changePitch(double value, bool drag = false);
-    void finishDrag();
+    Controls edits_;
+    VSTGUI::SharedPointer<VSTGUI::CVSTGUITimer> strengthClick_;
     void startNumber();
     void endNumber(bool apply);
     bool key(const VSTGUI::KeyboardEvent& event);
@@ -67,9 +84,9 @@ class Panel final : public VSTGUI::CView, public VSTGUI::IKeyboardHook,
     design::FontCache fonts_;
     VSTGUI::SharedPointer<VSTGUI::CGraphicsPath> marks_;
     Part hovered_ = Empty, down_ = Empty, focus_ = Empty;
-    bool keyboard_ = false, dragging_ = false;
+    bool keyboard_ = false;
     int mode_ = 0;
-    double normalized_ = .5, pitch_ = 0., originY_ = 0., startValue_ = 0.;
+    double normalized_ = .5, dial_ = 0., originY_ = 0., startValue_ = 0.;
     VSTGUI::UTF8String initialText_, placeholder_;
     VSTGUI::SharedPointer<VSTGUI::CFontDesc> inputFont_;
     VSTGUI::SharedPointer<VSTGUI::GenericTextEdit> number_;

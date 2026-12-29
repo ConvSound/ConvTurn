@@ -8,7 +8,7 @@ if(CT_PLUGIN AND CMAKE_HOST_APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET
    AND (NOT CMAKE_SYSTEM_NAME OR CMAKE_SYSTEM_NAME STREQUAL "Darwin"))
     set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "macOS deployment target")
 endif()
-project(ConvTurn VERSION 0.9.0 LANGUAGES CXX)
+project(ConvTurn VERSION 1.0.0 LANGUAGES CXX)
 
 # Select by target system, including when cross-compiling from a Mac.
 set(ct_native_mac OFF)
@@ -31,6 +31,8 @@ add_library(convturn STATIC
     cpp/src/front.cpp
     cpp/src/pressure.cpp
     cpp/src/transfer.cpp
+    cpp/src/staged_rows.cpp
+    cpp/src/stream.cpp
     cpp/src/continuity.cpp)
 add_library(ConvTurn::convturn ALIAS convturn)
 set_target_properties(convturn PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_EXTENSIONS OFF)

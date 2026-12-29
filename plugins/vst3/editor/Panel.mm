@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "Panel.hpp"
 #include "Design.hpp"
-#include <convturn/Engine.hpp>
 
 using namespace ctplugin;
 using namespace Steinberg;
@@ -10,7 +9,23 @@ using namespace Steinberg::Vst;
 using namespace design;
 
 namespace {
-enum Part { Knob, Minus, Plus, Reset, Manual, Singing, Speech, Switch, Theme, Parts };
+enum Part {
+    Knob,
+    Minus,
+    Plus,
+    Reset,
+    Manual,
+    Singing,
+    Speech,
+    Switch,
+    Theme,
+    Root,
+    Chromatic,
+    Major,
+    Minor,
+    Amount,
+    Parts
+};
 struct Placement {
     NSString* __unsafe_unretained name;
     NSString* __unsafe_unretained title;
@@ -30,13 +45,21 @@ const Placement layout[] = {
     {@"ct.reset", @"Reset pitch", @"Return to zero semitones", NSMakeRect(180, 292, 60, 48), Pitch},
     {@"ct.manual", @"Manual", @"Shift the voice by a fixed interval", NSMakeRect(552, 168, 240, 60),
      Auto},
-    {@"ct.singing", @"Auto Singing", @"Automatic correction for singing, 14 ms retune",
-     NSMakeRect(552, 228, 240, 60), Auto},
-    {@"ct.speech", @"Auto Speech", @"Automatic correction for speech, 80 ms retune",
-     NSMakeRect(552, 288, 240, 60), Auto},
+    {@"ct.singing", @"Auto Singing", @"Correct the center of a sung note", NSMakeRect(552, 228, 240, 60),
+     Auto},
+    {@"ct.speech", @"Auto Speech", @"Follow the observed speech pitch", NSMakeRect(552, 288, 240, 60),
+     Auto},
     {@"ct.bypass", @"Bypass", @"Toggle latency-matched bypass", NSMakeRect(680, 28, 112, 40), Bypass},
     {@"ct.theme", @"Dark appearance", @"Switch between light and dark. This only affects the editor.",
-     NSMakeRect(760, 392, 32, 32), kNoParamId}};
+     NSMakeRect(760, 512, 32, 32), kNoParamId},
+    {@"ct.key", @"Key", @"Choose a key. Chromatic uses all twelve notes.", NSMakeRect(40, 424, 176, 44),
+     Tonic},
+    {@"ct.chromatic", @"Chromatic", @"All twelve semitones", NSMakeRect(232, 424, 104, 44), NoteScale},
+    {@"ct.major", @"Major", @"Major scale", NSMakeRect(336, 424, 72, 44), NoteScale},
+    {@"ct.minor", @"Natural minor", @"Natural minor scale", NSMakeRect(408, 424, 128, 44), NoteScale},
+    {@"ct.strength", @"Strength",
+     @"Auto correction strength. Zero returns dry audio. Double-click for 100%.",
+     NSMakeRect(552, 424, 240, 44), Strength}};
 static_assert(std::size(layout) == Parts);
 
 NSImage* brand(NSString* name) {
@@ -57,7 +80,10 @@ void drawBrand(NSImage* image, NSRect bounds) {
                      NSImageHintInterpolation : @(NSImageInterpolationHigh)
                  }];
 }
-bool parsePitch(NSString* text, double& value) {
+NSString* dialString(double value, int mode) {
+    return mode ? [NSString stringWithFormat:@"%d", int(value)] : pitchString(value);
+}
+bool parseNumber(NSString* text, double& value) {
     if (text.length == 0 || text.length > 32) return false;
     auto trimmed =
         [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
@@ -77,13 +103,19 @@ bool parsePitch(NSString* text, double& value) {
 
 @interface ConvSoundTurnPanel (Controls)
 @property(nonatomic, readonly) BOOL dark;
-@property(nonatomic, readonly) double pitch;
+@property(nonatomic, readonly) double dial;
+- (int)valueFor:(ParameterId)parameter;
+- (BOOL)adjust:(Part)part by:(int)step;
+- (void)dragDial:(double&)start by:(double)dy fine:(BOOL)fine;
+- (void)startStrength:(double)x;
+- (void)dragStrength:(double)x;
+- (void)clickStrength;
+- (BOOL)canClickStrength;
 @property(nonatomic, readonly) int mode;
 @property(nonatomic, readonly) BOOL bypassed;
 @property(nonatomic, readonly) BOOL dryOnly;
 - (BOOL)activate:(Part)part;
 - (BOOL)step:(double)interval;
-- (BOOL)changePitch:(double)value dragging:(BOOL)dragging;
 - (void)finishDrag;
 - (void)focus:(NSControl*)control keyboard:(BOOL)keyboard;
 - (void)startNumber;
@@ -95,6 +127,7 @@ bool parsePitch(NSString* text, double& value) {
 @property(nonatomic) BOOL hovered;
 - (instancetype)initWithPart:(Part)part panel:(ConvSoundTurnPanel*)panel;
 - (void)cancelTracking;
+- (void)cancelStrengthClick;
 @end
 
 @interface ConvSoundTurnNumber : NSTextField
@@ -118,10 +151,12 @@ bool parsePitch(NSString* text, double& value) {
         self.accessibilityElement = YES;
         self.accessibilityLabel = spec.title;
         self.accessibilityHelp = spec.tip;
-        self.accessibilityRole = part == Knob                         ? NSAccessibilitySliderRole
-                                 : (part >= Manual && part <= Speech) ? NSAccessibilityRadioButtonRole
-                                 : (part == Switch || part == Theme)  ? NSAccessibilityCheckBoxRole
-                                                                      : NSAccessibilityButtonRole;
+        self.accessibilityRole =
+            (part == Knob || part == Root || part == Amount) ? NSAccessibilitySliderRole
+            : ((part >= Manual && part <= Speech) || (part >= Chromatic && part <= Minor))
+                ? NSAccessibilityRadioButtonRole
+            : (part == Switch || part == Theme) ? NSAccessibilityCheckBoxRole
+                                                : NSAccessibilityButtonRole;
     }
     return self;
 }
@@ -147,7 +182,9 @@ bool parsePitch(NSString* text, double& value) {
 - (void)resetCursorRects {
     if (self.enabled)
         [self addCursorRect:self.bounds
-                     cursor:_part == Knob ? NSCursor.resizeUpDownCursor : NSCursor.pointingHandCursor];
+                     cursor:_part == Knob     ? NSCursor.resizeUpDownCursor
+                            : _part == Amount ? NSCursor.resizeLeftRightCursor
+                                              : NSCursor.pointingHandCursor];
 }
 - (void)mouseEntered:(NSEvent*)event {
     self.hovered = YES;
@@ -161,7 +198,15 @@ bool parsePitch(NSString* text, double& value) {
 - (id)accessibilityValue {
     switch (_part) {
     case Knob:
-        return @(_panel.pitch);
+        return @(_panel.dial);
+    case Root:
+        return @([_panel valueFor:Tonic]);
+    case Amount:
+        return @([_panel valueFor:Strength]);
+    case Chromatic:
+    case Major:
+    case Minor:
+        return @([_panel valueFor:NoteScale] == _part - Chromatic);
     case Manual:
     case Singing:
     case Speech:
@@ -175,21 +220,32 @@ bool parsePitch(NSString* text, double& value) {
     }
 }
 - (NSString*)accessibilityValueDescription {
-    if (_part == Knob) return [pitchString(_panel.pitch) stringByAppendingString:@" semitones"];
-    if (_part == Switch) return _panel.bypassed ? @"Bypassed" : _panel.dryOnly ? @"Dry only" : @"Active";
+    if (_part == Knob)
+        return [dialString(_panel.dial, _panel.mode)
+            stringByAppendingString:_panel.mode ? @" milliseconds" : @" semitones"];
+    if (_part == Root) return [NSString stringWithUTF8String:keyNames[([_panel valueFor:Tonic])]];
+    if (_part == Amount) return [NSString stringWithFormat:@"%d percent", [_panel valueFor:Strength]];
+    if (_part == Switch)
+        return _panel.bypassed                              ? @"Bypassed"
+               : _panel.dryOnly                             ? @"Dry only"
+               : _panel.mode && ![_panel valueFor:Strength] ? @"Dry (0%)"
+                                                            : @"Active";
     return [super accessibilityValueDescription];
 }
 - (id)accessibilityMinValue {
-    return _part == Knob ? @(12. * log2(.8)) : nil;
+    if (_part == Root || _part == Amount) return @0;
+    return _part == Knob ? @(_panel.mode ? 0. : 12. * log2(.8)) : nil;
 }
 - (id)accessibilityMaxValue {
-    return _part == Knob ? @(12. * log2(1.2)) : nil;
+    if (_part == Root) return @11;
+    if (_part == Amount) return @100;
+    return _part == Knob ? @(_panel.mode ? 200. : 12. * log2(1.2)) : nil;
 }
 - (BOOL)accessibilityPerformIncrement {
-    return self.enabled && _part == Knob && [_panel step:.01];
+    return self.enabled && [_panel adjust:_part by:1];
 }
 - (BOOL)accessibilityPerformDecrement {
-    return self.enabled && _part == Knob && [_panel step:-.01];
+    return self.enabled && [_panel adjust:_part by:-1];
 }
 - (BOOL)accessibilityPerformPress {
     return self.enabled && [_panel activate:_part];
@@ -198,29 +254,39 @@ bool parsePitch(NSString* text, double& value) {
     if (self.enabled) [_panel activate:_part];
 }
 
+- (void)cancelStrengthClick {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self
+                                             selector:@selector(commitStrengthClick)
+                                               object:nil];
+}
+- (void)commitStrengthClick {
+    [_panel clickStrength];
+}
 - (void)mouseDown:(NSEvent*)event {
     if (!self.enabled) return;
+    if (_part == Amount) [self cancelStrengthClick];
     [_panel focus:self keyboard:NO];
-    if (_part == Knob && event.clickCount > 1) {
-        [_panel activate:Reset];
+    if ((_part == Knob || _part == Amount) && event.clickCount > 1) {
+        [_panel activate:_part == Knob ? Reset : Amount];
         return;
     }
     _originY = event.locationInWindow.y;
-    _startValue = _panel.pitch;
+    _startValue = _panel.dial;
     _down = YES;
+    if (_part == Amount)
+        [_panel startStrength:[self convertPoint:event.locationInWindow fromView:nil].x];
     self.needsDisplay = YES;
 }
 - (void)mouseDragged:(NSEvent*)event {
     if (!_down || !self.enabled) return;
     if (_part == Knob) {
         double y = event.locationInWindow.y;
-        double scale = (event.modifierFlags & NSEventModifierFlagShift) ? .002 : .02;
-        _startValue = std::clamp(_startValue + (y - _originY) * scale, 12. * log2(.8), 12. * log2(1.2));
+        [_panel dragDial:_startValue
+                      by:y - _originY
+                    fine:(event.modifierFlags & NSEventModifierFlagShift) != 0];
         _originY = y;
-        const double snapped = (_startValue <= 12. * log2(.8) || _startValue >= 12. * log2(1.2))
-                                   ? _startValue
-                                   : std::round(_startValue * 100.) / 100.;
-        [_panel changePitch:snapped dragging:YES];
+    } else if (_part == Amount) {
+        [_panel dragStrength:[self convertPoint:event.locationInWindow fromView:nil].x];
     } else {
         self.hovered =
             NSPointInRect([self convertPoint:event.locationInWindow fromView:nil], self.bounds);
@@ -230,26 +296,42 @@ bool parsePitch(NSString* text, double& value) {
 - (void)mouseUp:(NSEvent*)event {
     if (!_down) return;
     _down = NO;
-    if (_part == Knob)
+    NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
+    if (_part == Amount && NSPointInRect(pt, self.bounds) && [_panel canClickStrength])
+        [self performSelector:@selector(commitStrengthClick)
+                   withObject:nil
+                   afterDelay:NSEvent.doubleClickInterval];
+    if (_part == Knob || _part == Amount)
         [_panel finishDrag];
-    else if (self.enabled &&
-             NSPointInRect([self convertPoint:event.locationInWindow fromView:nil], self.bounds))
-        [_panel activate:_part];
+    else if (self.enabled && NSPointInRect(pt, self.bounds)) {
+        if (_part == Root)
+            [_panel adjust:Root by:pt.x < NSMidX(self.bounds) ? -1 : 1];
+        else
+            [_panel activate:_part];
+    }
     self.needsDisplay = YES;
 }
 - (void)cancelTracking {
+    if (_part == Amount) [self cancelStrengthClick];
+    // A host mode change only reassigns the dial. An unrelated Strength
+    // gesture in the same panel must stay open until its own mouse-up.
+    if (!_down) return;
     _down = NO;
-    if (_part == Knob) [_panel finishDrag];
+    if (_part == Knob || _part == Amount) [_panel finishDrag];
     self.needsDisplay = YES;
 }
 - (void)scrollWheel:(NSEvent*)event {
-    if (_part != Knob || !self.enabled) {
+    if ((_part != Knob && _part != Root && _part != Amount) || !self.enabled) {
         [super scrollWheel:event];
         return;
     }
     if (event.momentumPhase != NSEventPhaseNone || event.scrollingDeltaY == 0.) return;
-    [_panel step:copysign((event.modifierFlags & NSEventModifierFlagShift) ? .01 : .1,
-                          event.scrollingDeltaY)];
+    const int sign = event.scrollingDeltaY > 0. ? 1 : -1;
+    const bool fine = event.modifierFlags & NSEventModifierFlagShift;
+    if (_part == Knob && !_panel.mode)
+        [_panel step:sign * (fine ? .01 : .1)];
+    else
+        [_panel adjust:_part by:sign * (_part == Root || fine ? 1 : 5)];
 }
 - (void)drawRect:(NSRect)dirty {
     const Palette p(_panel.dark);
@@ -258,7 +340,7 @@ bool parsePitch(NSString* text, double& value) {
     bool press = self.enabled && _down;
     switch (_part) {
     case Knob:
-        dial(NSMakePoint(NSMidX(b), NSMidY(b) + 4), _panel.pitch, self.enabled, hover || press, p);
+        dial(NSMakePoint(NSMidX(b), NSMidY(b) + 4), _panel.dial, _panel.mode != 0, hover || press, p);
         break;
     case Manual:
     case Singing:
@@ -267,7 +349,11 @@ bool parsePitch(NSString* text, double& value) {
         if (hover || press) rect(b, [p.ink colorWithAlphaComponent:press ? .09 : .045]);
         light(5, 30, selected, p);
         label(layout[_part].title, 24, 36, font(17, selected ? 700 : 400), p.ink);
-        NSString* speed = _part == Manual ? @"—" : _part == Singing ? @"14 ms" : @"80 ms";
+        NSString* speed =
+            _part == Manual ? @"—"
+                            : [NSString stringWithFormat:@"%d ms", [_panel valueFor:_part == Singing
+                                                                                        ? SingingRetune
+                                                                                        : SpeechRetune]];
         label(speed, b.size.width - 1, 35, font(14, selected ? 500 : 400, true),
               selected ? p.ink : p.note, 1);
         break;
@@ -298,6 +384,37 @@ bool parsePitch(NSString* text, double& value) {
         label(@"Reset", NSMidX(b), NSMidY(b) + 5, font(14, 500), self.enabled ? p.ink : p.note, .5);
         if (hover || press) rect(NSMakeRect(11, 34, 38, 1), p.ink);
         break;
+    case Root: {
+        design::outline(b, hover || press ? p.ink : p.rule);
+        NSString* key = [NSString stringWithUTF8String:keyNames[([_panel valueFor:Tonic])]];
+        label(key, 88, 28, font(17, 700), p.ink, .5);
+        for (double sign : {-1., 1.}) {
+            double x = 88 + 68 * sign;
+            line({x - sign * 5, 17}, {x, 22}, p.ink, 1.5);
+            line({x, 22}, {x - sign * 5, 27}, p.ink, 1.5);
+        }
+        break;
+    }
+    case Chromatic:
+    case Major:
+    case Minor: {
+        const bool selected = [_panel valueFor:NoteScale] == _part - Chromatic;
+        if (selected)
+            rect(b, p.ink);
+        else
+            design::outline(b, hover || press ? p.ink : p.rule);
+        label(layout[_part].title, NSMidX(b), 27, font(14, selected ? 700 : 400),
+              selected ? p.bg : p.ink, .5);
+        break;
+    }
+    case Amount: {
+        double x = 8 + 224 * [_panel valueFor:Strength] / 100.;
+        rect(NSMakeRect(8, 21, 224, 2), p.rule);
+        rect(NSMakeRect(8, 21, x - 8, 2), p.ink);
+        circle(x, 22, 8, p.ink);
+        if (hover || press) circle(x, 22, 3, p.bg);
+        break;
+    }
     case Theme: {
         CGFloat x = NSMidX(b), y = NSMidY(b);
         circle(x, y, 8, p.ink, 1.5);
@@ -340,30 +457,33 @@ bool parsePitch(NSString* text, double& value) {
         return;
     }
     NSColor* color = self.enabled ? p.ink : p.note;
-    CGFloat w = label(pitchString(_panel.pitch), 2, 54, font(60, 700, true), color, 0, -.8);
-    label(@"st", w + 12, 54, font(24, 500), color);
+    CGFloat w = label(dialString(_panel.dial, _panel.mode), 2, 54, font(60, 700, true), color, 0,
+                      _panel.mode ? 0. : -.8);
+    label(_panel.mode ? @"ms" : @"st", w + 12, 54, font(24, 500), color);
 }
 @end
 
 @implementation ConvSoundTurnPanel {
-    NativeController* _owner;
+    Controls _edits;
     ConvSoundTurnControl* _items[Parts];
     ConvSoundTurnNumber* _number;
     NSControl* _focus;
-    BOOL _keyboard, _dragging, _cancelNumber, _modifiedNumber, _initialised;
+    BOOL _keyboard, _cancelNumber, _modifiedNumber, _initialised;
     NSImage* _product[2];
     NSImage* _studio[2];
-    double _pitch, _rate;
+    double _dial;
+    StreamInfo _stream;
+    NSString* _details;
+    int _values[count];
     int _mode;
     BOOL _bypassed, _dark;
 }
 - (instancetype)initWithController:(NativeController*)owner {
     if ((self = [super initWithFrame:NSMakeRect(0, 0, ctplugin::width, ctplugin::height)])) {
-        _owner = owner;
+        _edits.owner = owner;
         self.identifier = @"ct.panel";
         self.accessibilityElement = YES;
         self.accessibilityRole = NSAccessibilityGroupRole;
-        self.accessibilityLabel = @"ConvTurn. Mono, 48 kilohertz only. Latency 256 samples.";
         _product[0] = brand(@"ConvTurn");
         _product[1] = brand(@"ConvTurn-Light");
         _studio[0] = brand(@"ConvSound-Studio");
@@ -378,6 +498,8 @@ bool parsePitch(NSString* text, double& value) {
         _number.identifier = @"ct.value";
         _number.accessibilityLabel = @"Manual pitch in semitones";
         _number.toolTip = @"Click to enter semitones. Return to apply, Esc to cancel.";
+        _number.editable = YES;
+        _number.selectable = YES;
         _number.bordered = NO;
         _number.bezeled = NO;
         _number.drawsBackground = NO;
@@ -404,94 +526,134 @@ bool parsePitch(NSString* text, double& value) {
     return _bypassed;
 }
 - (BOOL)dryOnly {
-    return _rate > 0. && _rate != convturn::sampleRate;
+    return _stream.dryOnly;
 }
 - (int)mode {
     return _mode;
 }
-- (double)pitch {
-    return _pitch;
+- (double)dial {
+    return _dial;
+}
+- (int)valueFor:(ParameterId)parameter {
+    return _values[parameter];
 }
 
 - (void)refresh {
-    if (!_owner) return;
-    const double normalized = _owner->getParamNormalized(Pitch);
-    const double mode = _owner->getParamNormalized(Auto);
-    const double previous = _pitch;
-    const int nextMode = mode < .25 ? 0 : mode < .75 ? 1 : 2;
-    const BOOL nextBypass = _owner->getParamNormalized(Bypass) >= .5;
-    const bool full = !_initialised || _mode != nextMode || _bypassed != nextBypass ||
-                      _dark != _owner->dark() || _rate != _owner->rate();
-    _initialised = YES;
-    _pitch = _owner->normalizedParamToPlain(Pitch, normalized);
-    _mode = nextMode;
-    _bypassed = nextBypass;
-    _dark = _owner->dark();
-    _rate = _owner->rate();
-    const BOOL manual = _mode == 0;
-    if (!manual && full) {
-        [_items[Knob] cancelTracking];
+    if (!_edits.owner) return;
+    const int next = _edits.value(Auto);
+    const auto id = dialParameter(next);
+    const double normalized = _edits.dialPosition(next);
+    const double previous = _dial;
+    const bool reassigned = !_initialised || _mode != next;
+    if (reassigned) {
+        for (auto part : {Knob, Minus, Plus, Reset})
+            [_items[part] cancelTracking];
         if (_number.currentEditor) [self abandonNumber];
+        NSString* titles[] = {next == 1 ? @"Singing retune in milliseconds"
+                                        : @"Speech retune in milliseconds",
+                              @"Down one millisecond", @"Up one millisecond", @"Reset retune"};
+        NSString* tips[] = {
+            @"Drag vertically. Hold Shift for fine adjustment. Double-click to reset retune.",
+            @"Decrease by one millisecond", @"Increase by one millisecond",
+            @"Restore this mode's default time"};
+        for (auto part : {Knob, Minus, Plus, Reset}) {
+            auto item = _items[part];
+            item.accessibilityLabel = next ? titles[part] : layout[part].title;
+            item.toolTip = next ? tips[part] : layout[part].tip;
+            item.accessibilityHelp = item.toolTip;
+        }
+        _number.accessibilityLabel = next ? titles[Knob] : @"Manual pitch in semitones";
+        _number.toolTip = next ? @"Enter milliseconds (0–200). Return to apply, Esc to cancel."
+                               : @"Click to enter semitones. Return to apply, Esc to cancel.";
     }
+    const bool setupChanged = !_initialised || _stream != _edits.owner->streamInfo();
+    if (setupChanged) {
+        _stream = _edits.owner->streamInfo();
+        _details = [NSString stringWithUTF8String:_stream.details.c_str()];
+        self.accessibilityLabel = [@"ConvTurn. " stringByAppendingString:_details];
+        if (self.window)
+            NSAccessibilityPostNotification(self, NSAccessibilityTitleChangedNotification);
+    }
+    const bool full = reassigned || _dark != _edits.owner->dark() || setupChanged;
+    bool changed[count]{};
+    for (auto parameter : {Auto, Bypass, SingingRetune, SpeechRetune, Tonic, NoteScale, Strength}) {
+        const int value = _edits.value(parameter);
+        changed[parameter] = _values[parameter] != value;
+        _values[parameter] = value;
+    }
+    if (changed[Strength]) [_items[Amount] cancelStrengthClick];
+    _initialised = YES;
+    _mode = next;
+    _dial = _edits.plain(id);
+    _bypassed = _values[Bypass];
+    _dark = _edits.owner->dark();
+    const bool moved = previous != _dial;
     for (int i = 0; i < Parts; ++i) {
-        if (!full && i > Plus) break;
-        ConvSoundTurnControl* item = _items[i];
-        BOOL enabled = (layout[i].id != Pitch || manual);
-        if (i == Minus && normalized <= 0.) enabled = NO;
-        if (i == Plus && normalized >= 1.) enabled = NO;
+        auto item = _items[i];
+        const BOOL enabled = (i != Minus || normalized > 0.) && (i != Plus || normalized < 1.);
         if (item.enabled != enabled) {
             item.enabled = enabled;
             [self.window invalidateCursorRectsForView:item];
             item.needsDisplay = YES;
         }
-        if (full || i == Knob) item.needsDisplay = YES;
-    }
-    if (_number.enabled != manual) {
-        _number.enabled = manual;
-        _number.editable = manual;
-        _number.selectable = manual;
-        [self.window invalidateCursorRectsForView:_number];
+        const bool updated = (i == Knob && (moved || reassigned)) ||
+                             (i >= Manual && i <= Speech &&
+                              (reassigned || (i == Singing && changed[SingingRetune]) ||
+                               (i == Speech && changed[SpeechRetune]))) ||
+                             (i == Switch && (changed[Bypass] || changed[Strength] || full)) ||
+                             (i == Root && changed[Tonic]) ||
+                             (i >= Chromatic && i <= Minor && changed[NoteScale]) ||
+                             (i == Amount && changed[Strength]);
+        if (full || updated) item.needsDisplay = YES;
+        if (updated && self.window)
+            NSAccessibilityPostNotification(item, NSAccessibilityValueChangedNotification);
     }
     if (full) _number.textColor = Palette(_dark).ink;
-    if (!_number.currentEditor) _number.stringValue = pitchString(_pitch);
-    _number.needsDisplay = YES;
+    if (full || moved) {
+        if (!_number.currentEditor) _number.stringValue = dialString(_dial, _mode);
+        _number.needsDisplay = YES;
+    }
     if (_focus && !_focus.enabled) {
         _focus = nil;
         self.needsDisplay = YES;
     }
-    if (full)
+    if (full || changed[Bypass] || changed[Strength])
         self.needsDisplay = YES;
-    else if (manual)
+    else if (!_mode && moved)
         [self setNeedsDisplayInRect:NSMakeRect(40, 244, 200, 28)];
-    if (previous != _pitch && self.window)
-        NSAccessibilityPostNotification(_items[Knob], NSAccessibilityValueChangedNotification);
 }
 
 - (void)drawRect:(NSRect)dirty {
     const Palette p(_dark);
     rect(self.bounds, p.bg);
     if (NSMinY(dirty) < 72) drawBrand(_product[_dark], NSMakeRect(40, 28, 216, 216 * 104. / 568.5));
-    if (NSMaxY(dirty) > 396) drawBrand(_studio[_dark], NSMakeRect(40, 399, 208, 208 * 115. / 1275.0559));
-    NSString* state = _bypassed ? @"Bypassed" : self.dryOnly ? @"Dry only" : @"Active";
+    if (NSMaxY(dirty) > 516) drawBrand(_studio[_dark], NSMakeRect(40, 519, 208, 208 * 115. / 1275.0559));
+    const bool dry = _mode && !_values[Strength];
+    NSString* state = _bypassed      ? @"Bypassed"
+                      : self.dryOnly ? @"Dry only"
+                      : dry          ? @"Dry (0%)"
+                                     : @"Active";
     CGFloat status = label(state, 656, 54, font(16, 500), p.ink, 1);
-    light(656 - status - 14, 48, !_bypassed && !self.dryOnly, p);
+    light(656 - status - 14, 48, !_bypassed && !self.dryOnly && !dry, p);
     rect(NSMakeRect(40, 92, 752, 2), p.ink);
-    rect(NSMakeRect(40, 372, 752, 1), p.ink);
-    label(_mode ? @"Manual pitch" : @"Pitch", 40, 146, font(24, 600), _mode ? p.note : p.ink, 0, -.6);
+    rect(NSMakeRect(40, 372, 752, 1), p.rule);
+    rect(NSMakeRect(40, 492, 752, 1), p.ink);
+    label(_mode ? @"Retune" : @"Pitch", 40, 146, font(24, 600), p.ink, 0, -.6);
     label(@"Mode", 552, 146, font(24, 600), p.ink, 0, -.6);
     label(@"Retune", 792, 146, font(12), p.note, 1);
     for (CGFloat y : {168., 228., 288., 348.})
         rect(NSMakeRect(552, y, 240, 1), p.rule);
-    NSString* ratio = [NSString stringWithFormat:@"%.4f ×", std::exp2(_pitch / 12.)];
-    label(_mode == 0 ? ratio : @"Inactive in Auto", 40, 260, font(16, 400, true), p.note);
-    NSString* details =
-        self.dryOnly
-            ? [NSString stringWithFormat:
-                            @"%.6g kHz input    /    Set host to 48 kHz    /    Latency 256 samples",
-                            _rate / 1000.]
-            : @"48 kHz only     /     Mono     /     Latency 256 samples";
-    label(details, 732, 413, font(13, 400, true), self.dryOnly ? p.ink : p.note, 1);
-    rect(NSMakeRect(748, 400, 1, 16), p.rule);
+    NSString* subtitle = _mode == 0   ? [NSString stringWithFormat:@"%.4f ×", std::exp2(_dial / 12.)]
+                         : _mode == 1 ? @"Auto Singing"
+                                      : @"Auto Speech";
+    label(subtitle, 40, 260, font(16, 400, true), p.note);
+    label(@"Key", 40, 408, font(16, 600), p.ink);
+    label(@"Scale", 232, 408, font(16, 600), p.ink);
+    label(@"Strength", 552, 408, font(16, 600), p.ink);
+    label([NSString stringWithFormat:@"%d %%", _values[Strength]], 792, 408, font(16, 600, true), p.ink,
+          1.);
+    label(_details, 732, 533, font(13, 400, true), self.dryOnly ? p.ink : p.note, 1);
+    rect(NSMakeRect(748, 520, 1, 16), p.rule);
     if (_keyboard && _focus && _focus.enabled) {
         NSRect r = NSInsetRect(_focus.frame, -6, -6);
         if (_focus == _items[Knob])
@@ -501,64 +663,64 @@ bool parsePitch(NSString* text, double& value) {
     }
 }
 - (ParamID)parameterAt:(NSPoint)pt {
-    if (NSPointInRect(pt, _number.frame)) return Pitch;
+    if (NSPointInRect(pt, _number.frame)) return dialParameter(_mode);
     for (const auto& spec : layout)
-        if (NSPointInRect(pt, spec.frame)) return spec.id;
+        if (NSPointInRect(pt, spec.frame)) return spec.id == Pitch ? dialParameter(_mode) : spec.id;
     return kNoParamId;
 }
-- (BOOL)set:(ParamID)parameter normalized:(double)value dragging:(BOOL)drag {
-    if (!_owner || !std::isfinite(value)) return NO;
-    value = std::clamp(value, 0., 1.);
-    const double previous = _owner->getParamNormalized(parameter);
-    if (std::abs(previous - value) < 1.e-12) return NO;
-    if (!drag) [self finishDrag];
-    // Open the gesture only on the first effective change. A click without
-    // movement or a hit at the limit must not generate a phantom edit.
-    if (!_dragging) {
-        if (_owner->beginEdit(parameter) != kResultOk) return NO;
-        _dragging = drag;
-    }
-    _owner->setParamNormalized(parameter, value);
-    const bool accepted = _owner->performEdit(parameter, value) == kResultTrue;
-    if (!accepted && _owner->getParamNormalized(parameter) == value)
-        _owner->setParamNormalized(parameter, previous);
-    if (!drag) _owner->endEdit(parameter);
-    return accepted;
-}
-- (BOOL)changePitch:(double)value dragging:(BOOL)drag {
-    if (!_owner || _mode || !std::isfinite(value)) return NO;
-    value = std::clamp(value, 12. * log2(.8), 12. * log2(1.2));
-    double n = _owner->plainParamToNormalized(Pitch, value);
-    if (n < 1.e-12) n = 0.;
-    if (n > 1. - 1.e-12) n = 1.;
-    return [self set:Pitch normalized:n dragging:drag];
-}
 - (BOOL)step:(double)interval {
-    return [self changePitch:_pitch + interval dragging:NO];
+    return _edits.changeDial(_mode, _dial + interval);
+}
+- (BOOL)adjust:(Part)part by:(int)step {
+    if (!_edits.owner) return NO;
+    if (part == Root) return _edits.stepKey(step);
+    if (part == Amount) return _edits.strength(_values[Strength] + step);
+    if (part == Knob) return [self step:step * (_mode ? 1. : .01)];
+    return NO;
+}
+- (void)dragDial:(double&)start by:(double)dy fine:(BOOL)fine {
+    _edits.dragDial(_mode, start, dy, fine);
+}
+- (void)startStrength:(double)x {
+    _edits.startStrength(x);
+}
+- (void)dragStrength:(double)x {
+    _edits.dragStrength(x);
+}
+- (void)clickStrength {
+    _edits.clickStrength();
+}
+- (BOOL)canClickStrength {
+    return _edits.canClickStrength();
 }
 - (void)finishDrag {
-    if (_dragging && _owner) {
-        _dragging = NO;
-        _owner->endEdit(Pitch);
-    }
+    _edits.finish();
 }
 - (BOOL)activate:(Part)part {
-    if (!_owner || !_items[part].enabled) return NO;
+    if (!_edits.owner || !_items[part].enabled) return NO;
     switch (part) {
     case Manual:
     case Singing:
     case Speech:
-        return [self set:Auto normalized:double(part - Manual) * .5 dragging:NO];
+        return _edits.set(Auto, double(part - Manual) * .5);
     case Switch:
-        return [self set:Bypass normalized:_bypassed ? 0. : 1. dragging:NO];
+        return _edits.set(Bypass, _bypassed ? 0. : 1.);
     case Minus:
         return [self step:-1.];
     case Plus:
         return [self step:1.];
     case Reset:
-        return [self changePitch:0. dragging:NO];
+        return _edits.set(dialParameter(_mode), defaults[dialParameter(_mode)]);
+    case Root:
+        return _edits.stepKey(1);
+    case Chromatic:
+    case Major:
+    case Minor:
+        return _edits.set(NoteScale, double(part - Chromatic) * .5);
+    case Amount:
+        return _edits.strength(100.);
     case Theme:
-        _owner->toggleAppearance();
+        _edits.owner->toggleAppearance();
         return YES;
     case Knob:
         [self startNumber];
@@ -574,13 +736,13 @@ bool parsePitch(NSString* text, double& value) {
     self.needsDisplay = YES;
 }
 - (void)startNumber {
-    if (!_owner || !_number.enabled) return;
+    if (!_edits.owner || !_number.enabled) return;
     [self finishDrag];
     _focus = _number;
     _keyboard = NO;
     _cancelNumber = NO;
     _modifiedNumber = NO;
-    _number.stringValue = [NSString stringWithFormat:@"%.2f", _pitch];
+    _number.stringValue = _mode ? dialString(_dial, _mode) : [NSString stringWithFormat:@"%.2f", _dial];
     _number.requested = YES;
     [_number selectText:nil];
     _number.requested = NO;
@@ -590,7 +752,7 @@ bool parsePitch(NSString* text, double& value) {
 - (void)abandonNumber {
     _cancelNumber = YES;
     [_number abortEditing];
-    _number.stringValue = pitchString(_pitch);
+    _number.stringValue = dialString(_dial, _mode);
     _number.needsDisplay = YES;
     _cancelNumber = NO;
 }
@@ -601,9 +763,9 @@ bool parsePitch(NSString* text, double& value) {
     double value{};
     if (_modifiedNumber && !_cancelNumber &&
         [notification.userInfo[@"NSTextMovement"] integerValue] != NSCancelTextMovement &&
-        parsePitch(_number.stringValue, value))
-        [self changePitch:value dragging:NO];
-    _number.stringValue = pitchString(_pitch);
+        parseNumber(_number.stringValue, value))
+        _edits.changeDial(_mode, value);
+    _number.stringValue = dialString(_dial, _mode);
     _number.needsDisplay = YES;
 }
 - (BOOL)control:(NSControl*)control textView:(NSTextView*)textView doCommandBySelector:(SEL)selector {
@@ -632,22 +794,25 @@ bool parsePitch(NSString* text, double& value) {
 }
 - (void)disconnect {
     [self leave];
-    _owner = nullptr;
+    _edits.owner = nullptr;
     _number.delegate = nil;
     _number.panel = nil;
     for (int i = 0; i < Parts; ++i)
         _items[i].panel = nil;
 }
 - (BOOL)wheel:(float)distance {
-    if (!std::isfinite(distance) || !distance || !_items[Knob].hovered) return NO;
-    return [self step:std::copysign(.1, distance)];
+    if (!std::isfinite(distance) || !distance) return NO;
+    int sign = distance > 0. ? 1 : -1;
+    if (_items[Root].hovered) return [self adjust:Root by:sign];
+    if (_items[Amount].hovered) return [self adjust:Amount by:sign * 5];
+    return _items[Knob].hovered && [self step:sign * (_mode ? 5. : .1)];
 }
 
 // Hosts own key routing in VST3. Handle only keys that we consume and
 // leave transport/shortcuts alone. Ordinary Cocoa text editing still works
 // when the host dispatches directly to the active field editor.
 - (BOOL)key:(char16)key code:(int16)code modifiers:(int16)mods {
-    if (!_owner || (mods & (kCommandKey | kControlKey | kAlternateKey))) return NO;
+    if (!_edits.owner || (mods & (kCommandKey | kControlKey | kAlternateKey))) return NO;
     if (NSTextView* editor = (NSTextView*)_number.currentEditor) {
         if (code == KEY_ESCAPE) {
             [self abandonNumber];
@@ -683,9 +848,11 @@ bool parsePitch(NSString* text, double& value) {
         if (code != KEY_TAB) return NO;
     }
     if (code == KEY_TAB) {
-        NSControl* order[] = {_items[Switch],  _items[Knob],   _items[Minus],
-                              _items[Plus],    _items[Reset],  _items[Manual],
-                              _items[Singing], _items[Speech], _items[Theme]};
+        if (_focus == _number) [self focus:_items[Knob] keyboard:YES];
+        NSControl* order[] = {_items[Switch], _items[Knob],      _items[Minus],   _items[Plus],
+                              _items[Reset],  _items[Manual],    _items[Singing], _items[Speech],
+                              _items[Root],   _items[Chromatic], _items[Major],   _items[Minor],
+                              _items[Amount], _items[Theme]};
         constexpr int n = std::size(order);
         int direction = (mods & kShiftKey) ? -1 : 1;
         int index = direction == 1 ? -1 : n;
@@ -705,28 +872,33 @@ bool parsePitch(NSString* text, double& value) {
         [self activate:part];
         return YES;
     }
-    if (part == Knob) {
-        if (code == KEY_HOME) {
-            [self activate:Reset];
-            return YES;
-        }
-        const int direction = code == KEY_UP || code == KEY_RIGHT    ? 1
-                              : code == KEY_DOWN || code == KEY_LEFT ? -1
-                                                                     : 0;
-        if (direction) {
-            [self step:direction * ((mods & kShiftKey) ? 1. : .01)];
-            return YES;
-        }
-    } else if (part >= Manual && part <= Speech) {
-        int direction = code == KEY_UP || code == KEY_LEFT      ? -1
-                        : code == KEY_DOWN || code == KEY_RIGHT ? 1
-                                                                : 0;
-        if (direction) {
-            Part next = Part(Manual + (part - Manual + direction + 3) % 3);
-            [self focus:_items[next] keyboard:YES];
-            [self activate:next];
-            return YES;
-        }
+    if (part == Knob && code == KEY_HOME) {
+        [self activate:Reset];
+        return YES;
+    }
+    if (part == Amount && (code == KEY_HOME || code == KEY_END)) {
+        _edits.strength(code == KEY_HOME ? 0. : 100.);
+        return YES;
+    }
+    int direction = code == KEY_UP || code == KEY_RIGHT    ? 1
+                    : code == KEY_DOWN || code == KEY_LEFT ? -1
+                                                           : 0;
+    if (!direction) return NO;
+    if (part == Knob || part == Root || part == Amount) {
+        const bool shift = mods & kShiftKey;
+        if (part == Knob && !_mode)
+            [self step:direction * (shift ? 1. : .01)];
+        else
+            [self adjust:part by:direction * (shift && part != Root ? 10 : 1)];
+        return YES;
+    }
+    if ((part >= Manual && part <= Speech) || (part >= Chromatic && part <= Minor)) {
+        const auto base = part >= Chromatic ? Chromatic : Manual;
+        if (code == KEY_UP || code == KEY_DOWN) direction = -direction;
+        Part next = Part(base + (part - base + direction + 3) % 3);
+        [self focus:_items[next] keyboard:YES];
+        [self activate:next];
+        return YES;
     }
     return NO;
 }

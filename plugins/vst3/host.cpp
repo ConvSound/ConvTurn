@@ -4,6 +4,8 @@
 // The statically linked native Engine is only used to compute the reference.
 #include "ids.hpp"
 #include <convturn/Engine.hpp>
+#include <convturn/Stream.hpp>
+#include "pluginterfaces/base/ustring.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "public.sdk/source/common/memorystream.h"
@@ -12,12 +14,15 @@
 #include "public.sdk/source/vst/hosting/parameterchanges.h"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <complex>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #if defined(__APPLE__)
 #include <dlfcn.h>
@@ -25,13 +30,13 @@
 #if defined(_WIN32)
 #include <fcntl.h>
 #include <io.h>
-#include <thread>
 #else
 #include <pthread.h>
 #endif
 #include <numbers>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <vector>
 
@@ -96,13 +101,61 @@ void flush(IAudioProcessor& processor, double pitch, double mode, double bypass)
     require(processor.process(d) == kResultOk, "parameter flush");
 }
 void checkController(IComponent& component, IAudioProcessor& processor, IEditController& ctl) {
-    require(ctl.getParameterCount() == 3, "three generic parameters");
-    for (int i = 0; i < 3; ++i) {
+    constexpr int expectedSteps[]{0, 2, 1, 200, 200, 11, 2, 100};
+    constexpr double initial[]{.5, 0., 0., .07, .40, 0., 0., 1.};
+    const TChar* titles[]{STR16("Pitch"),
+                          STR16("Auto"),
+                          STR16("Bypass"),
+                          STR16("Singing Retune"),
+                          STR16("Speech Retune"),
+                          STR16("Key"),
+                          STR16("Scale"),
+                          STR16("Strength")};
+    require(ctl.getParameterCount() == 8, "eight generic parameters");
+    for (double b : {0., .499999, .5, .500001, 1.}) {
+        String128 label{};
+        require(ctl.getParamStringByValue(Bypass, b, label) == kResultTrue, "Bypass label");
+        const bool on = strcmp16(label, STR16("On")) == 0;
+        std::printf("Bypass n=%.6f label=%s expected=%s\n", b, on ? "On" : "Off",
+                    b >= .5 ? "On" : "Off");
+        require(on == (b >= .5), "Bypass text and processor threshold disagree");
+        ParamValue parsed = -1.;
+        require(ctl.normalizedParamToPlain(Bypass, b) == double(on) &&
+                    ctl.getParamValueByString(Bypass, label, parsed) == kResultTrue &&
+                    parsed == double(on),
+                "Bypass plain value and label round trip");
+    }
+    for (int i = 0; i < 8; ++i) {
         ParameterInfo info{};
         require(ctl.getParameterInfo(i, info) == kResultTrue && info.id == ParamID(i), "parameter ID");
+        const auto* unit = i == 0             ? STR16("st")
+                           : i == 3 || i == 4 ? STR16("ms")
+                           : i == 7           ? STR16("%")
+                                              : STR16("");
+        require(strcmp16(info.title, titles[i]) == 0 && strcmp16(info.units, unit) == 0,
+                "name or units");
         require((info.flags & ParameterInfo::kCanAutomate) != 0, "automatable");
         require(i != 2 || (info.flags & ParameterInfo::kIsBypass), "bypass flag");
-        require(info.stepCount == (i == 0 ? 0 : i == 1 ? 2 : 1), "step count");
+        require(info.stepCount == expectedSteps[i] && info.defaultNormalizedValue == initial[i] &&
+                    ctl.getParamNormalized(i) == initial[i],
+                "step count or default");
+        if (i == Pitch || i == Bypass) continue;
+        for (int v = 0; v <= expectedSteps[i]; ++v) {
+            const double n = double(v) / expectedSteps[i];
+            String128 text{};
+            double back{};
+            require(ctl.plainParamToNormalized(i, v) == n && ctl.normalizedParamToPlain(i, n) == v &&
+                        ctl.getParamStringByValue(i, n, text) == kResultTrue && text[0] &&
+                        ctl.getParamValueByString(i, text, back) == kResultTrue && n == back,
+                    "plain and text roundtrip");
+        }
+    }
+    for (int mode : {1, 2}) {
+        String128 oldLabel{};
+        UString(oldLabel, 128).fromAscii(mode == 1 ? "Singing (14 ms)" : "Speech (80 ms)");
+        ParamValue n{};
+        require(ctl.getParamValueByString(Auto, oldLabel, n) == kResultTrue && n == .5 * mode,
+                "legacy Auto label");
     }
     for (double st : {-1., 0., 1.}) {
         double v = ctl.plainParamToNormalized(Pitch, st);
@@ -114,23 +167,223 @@ void checkController(IComponent& component, IAudioProcessor& processor, IEditCon
                     std::abs(back - v) < 1e-8,
                 "pitch string conversion");
     }
-    flush(processor, .375, .5, 1.);
+    const Parameters custom{.375, .5, 1., .61, .185, 10. / 11., 1., .57};
+    auto send = [&](const Parameters& values) {
+        ParameterChanges changes(count);
+        for (ParamID i = 0; i < count; ++i)
+            point(changes, i, 0, values[i]);
+        ProcessData data;
+        data.inputParameterChanges = &changes;
+        require(processor.process(data) == kResultTrue, "all-parameter flush");
+    };
+    send(custom);
     MemoryStream saved;
     require(component.getState(&saved) == kResultTrue, "save");
-    flush(processor, .625, 1., 0.);
+    send(defaults);
     saved.seek(0, IBStream::kIBSeekSet, nullptr);
     require(component.setState(&saved) == kResultTrue, "restore processor parameters");
     MemoryStream check;
     require(component.getState(&check) == kResultTrue, "save restored");
     check.seek(0, IBStream::kIBSeekSet, nullptr);
     require(ctl.setComponentState(&check) == kResultTrue, "sync controller");
-    require(ctl.getParamNormalized(Pitch) == .375 && ctl.getParamNormalized(Auto) == .5 &&
-                ctl.getParamNormalized(Bypass) == 1.,
-            "round-trip parameter values");
-    MemoryStream invalid;
-    require(component.setState(&invalid) != kResultTrue, "reject truncated state");
-    std::puts("generic_parameters=3 semitone_roundtrip=pass flush=pass state_roundtrip=pass "
-              "truncated_state=reject");
+    for (ParamID id = 0; id < count; ++id)
+        require(ctl.getParamNormalized(id) == custom[id], "round-trip parameter values");
+    require(check.getSize() == 72 && saved.getSize() == 72 &&
+                !std::memcmp(check.getData(), saved.getData(), 72),
+            "state bytes");
+    auto reject = [&](void* ptr, int n) {
+        MemoryStream bad(ptr, n);
+        require(component.setState(&bad) != kResultTrue, "accepted invalid processor state");
+        bad.seek(0, IBStream::kIBSeekSet, nullptr);
+        require(ctl.setComponentState(&bad) != kResultTrue, "accepted invalid controller state");
+        MemoryStream after;
+        require(component.getState(&after) == kResultTrue && after.getSize() == 72 &&
+                    !std::memcmp(saved.getData(), after.getData(), 72),
+                "partial processor restore");
+        for (ParamID id = 0; id < count; ++id)
+            require(ctl.getParamNormalized(id) == custom[id], "partial controller restore");
+    };
+    // v1 and v2 are little-endian, with a common 8-byte header.
+    std::array<unsigned char, 72> bytes{};
+    std::memcpy(bytes.data(), saved.getData(), bytes.size());
+    require(bytes[4] == 2, "state version");
+    for (int size = 0; size < 72; ++size)
+        reject(bytes.data(), size);
+    bytes[0] ^= 1;
+    reject(bytes.data(), 72);
+    bytes[0] ^= 1;
+    bytes[4] = 3;
+    reject(bytes.data(), 72);
+    bytes[4] = 2;
+    bytes[71] = 0x40; // finite but greater than one
+    reject(bytes.data(), 72);
+    bytes[71] = 0x7f;
+    bytes[70] = 0xf8; // quiet NaN in the final field
+    reject(bytes.data(), 72);
+    bytes[4] = 1;
+    for (int size = 8; size < 32; ++size)
+        reject(bytes.data(), size);
+    MemoryStream legacy(bytes.data(), 32);
+    require(component.setState(&legacy) == kResultTrue, "legacy processor");
+    legacy.seek(0, IBStream::kIBSeekSet, nullptr);
+    require(ctl.setComponentState(&legacy) == kResultTrue, "legacy controller");
+    MemoryStream upgraded;
+    require(component.getState(&upgraded) == kResultTrue && upgraded.getSize() == 72, "migrated state");
+    for (ParamID id = 0; id < count; ++id) {
+        require(ctl.getParamNormalized(id) == (id < 3 ? custom[id] : initial[id]),
+                "legacy controller did not replace all controls");
+        ctl.setParamNormalized(id, initial[id]);
+    }
+    upgraded.seek(0, IBStream::kIBSeekSet, nullptr);
+    require(ctl.setComponentState(&upgraded) == kResultTrue, "read migrated state");
+    for (ParamID id = 0; id < count; ++id)
+        require(ctl.getParamNormalized(id) == (id < 3 ? custom[id] : initial[id]),
+                "legacy processor did not replace all controls");
+    send(defaults);
+    std::puts("generic_parameters=8 strings=pass units=pass legacyLabels=pass flush=pass state=72 "
+              "v1_to_v2=pass "
+              "truncated_badMagic_badVersion_outOfRange_nonfinite=reject unchanged=pass");
+}
+
+// A zero-sample flush or project recall between two pieces of the same hop
+// must not change the settings already latched for its first sample.
+void checkHopBoundary(IComponent& component, IAudioProcessor& processor) {
+    ProcessSetup setup{kRealtime, kSample64, H, sr};
+    require(processor.setupProcessing(setup) == kResultTrue &&
+                component.setActive(true) == kResultTrue && processor.setProcessing(true) == kResultTrue,
+            "split-hop setup");
+    Parameters settings = defaults;
+    settings[Auto] = 1.;
+    settings[SpeechRetune] = 0.;
+    settings[NoteScale] = .5;
+    ParameterChanges start(count), dry(1);
+    for (ParamID id = 0; id < count; ++id)
+        point(start, id, 0, settings[id]);
+    point(dry, Strength, 0, 0.);
+    ProcessData change;
+    change.inputParameterChanges = &start;
+    MemoryStream wet;
+    require(processor.process(change) == kResultOk && component.getState(&wet) == kResultTrue,
+            "split-hop initial project");
+    change.inputParameterChanges = &dry;
+    convturn::Engine reference;
+    std::array<double, H> x{}, y{}, expected{};
+    for (int frame = 0; frame < 24; ++frame) {
+        for (int i = 0; i < H; ++i) {
+            const double t = tau * 228. * (frame * H + i) / sr;
+            x[i] = .3 * std::sin(t) + .1 * std::cos(2 * t) + .05 * std::sin(3 * t);
+        }
+        for (int offset : {0, 64}) {
+            if (offset && frame == 17) require(processor.process(change) == kResultOk, "mid-hop flush");
+            if (offset && frame == 19) {
+                wet.seek(0, IBStream::kIBSeekSet, nullptr);
+                require(component.setState(&wet) == kResultTrue, "mid-hop recall");
+            }
+            auto *src = x.data() + offset, *dst = y.data() + offset;
+            AudioBusBuffers in, out;
+            in.numChannels = out.numChannels = 1;
+            in.channelBuffers64 = &src;
+            out.channelBuffers64 = &dst;
+            ProcessData d;
+            d.symbolicSampleSize = kSample64;
+            d.numInputs = d.numOutputs = 1;
+            d.inputs = &in;
+            d.outputs = &out;
+            d.numSamples = offset ? H - offset : 64;
+            require(processor.process(d) == kResultOk, "split-hop processing");
+        }
+        require(y == expected, "partial hop changed by flush or recall");
+        const bool zero = frame == 18 || frame == 19;
+        require(
+            reference.setAutoSettings(
+                {.scale = convturn::Scale::Major, .strength = zero ? 0. : 1., .speechRetuneMs = 0.}) &&
+                reference.process(x.data(), expected.data(), 1., Mode::Speech),
+            "split-hop reference");
+        if (frame >= 17) {
+            constexpr int end = convturn::autoTransitionSamples - 1;
+            require(std::equal(x.begin() + end, x.end(), expected.begin() + end) == zero,
+                    "uninformative split-hop fixture");
+            if (frame == 18) require(x != expected, "missing transition into dry");
+            if (frame == 19) require(x == expected, "steady zero must be exactly dry");
+            if (frame == 20) require(x[0] == expected[0], "missing transition out of dry");
+        }
+    }
+    require(processor.setProcessing(false) == kResultTrue && component.setActive(false) == kResultTrue,
+            "split-hop stop");
+    std::puts("hop=64+192 flush=17:64 recall=19:64 zeroInputHops=18,19 delay=256 parity=pass");
+}
+
+// The component is allowed to save and recall projects on the UI thread
+// while the audio thread processes host edits. No saved block may combine
+// lanes from two different edits, even when an old callback finishes late.
+void checkConcurrentState(IComponent& component, IAudioProcessor& processor) {
+    const Parameters a{.25, .5, 0., .04, .17, 2. / 11., .5, .33};
+    const Parameters b{.75, 1., 1., .80, .02, 9. / 11., 1., .94};
+    ParameterChanges left(count), right(count);
+    for (ParamID id = 0; id < count; ++id) {
+        point(left, id, 0, a[id]);
+        point(right, id, 0, b[id]);
+    }
+    using Bytes = std::array<unsigned char, 72>;
+    auto capture = [&](Bytes& out) {
+        MemoryStream s;
+        if (component.getState(&s) != kResultTrue || s.getSize() != out.size()) return false;
+        std::memcpy(out.data(), s.getData(), out.size());
+        return true;
+    };
+    auto recall = [&](Bytes& bytes) {
+        MemoryStream s(bytes.data(), bytes.size());
+        return component.setState(&s) == kResultTrue;
+    };
+    Bytes initial{}, first{}, second{}, observed{};
+    ProcessData data;
+    require(capture(initial), "initial project");
+    data.inputParameterChanges = &left;
+    require(processor.process(data) == kResultOk && capture(first), "left project");
+    data.inputParameterChanges = &right;
+    require(processor.process(data) == kResultOk && capture(second), "right project");
+    require(first != second && first != initial && second != initial && recall(initial),
+            "distinct state vectors");
+
+    // Leave the last automation message unread, then recall a different
+    // project. A queued writeback must never override that newer recall.
+    require(processor.process(data) == kResultOk && recall(first) && capture(observed) &&
+                first == observed,
+            "stale automation after recall");
+    std::atomic<bool> stop{false};
+    std::atomic<unsigned> calls{0};
+    bool ok = true;
+    std::thread worker([&] {
+        unsigned n = 0;
+        do {
+            data.inputParameterChanges = n % 2 ? &left : &right;
+            if (processor.process(data) != kResultOk) {
+                ok = false;
+                stop.store(true, std::memory_order_release);
+                break;
+            }
+            calls.store(++n, std::memory_order_release);
+        } while (!stop.load(std::memory_order_acquire) || n < 10000);
+    });
+    while (!calls.load() && !stop.load())
+        std::this_thread::yield();
+    const auto before = calls.load();
+    bool intact = true;
+    for (int i = 0; i < 10000 && intact; ++i) {
+        if (i == 5000)
+            while (calls.load() == before && !stop.load())
+                std::this_thread::yield();
+        if ((i % 7) == 0) intact &= recall(initial);
+        intact &= capture(observed) && (observed == first || observed == second || observed == initial);
+        if (i % 256 == 0) std::this_thread::yield();
+    }
+    const auto overlapping = calls.load() - before;
+    stop.store(true, std::memory_order_release);
+    worker.join();
+    require(ok && intact && overlapping && recall(initial), "concurrent state transfer");
+    std::printf(
+        "stateStress saves=10000 recalls=1429 flushes=%u duringSaves=%u coherent=pass stale=reject\n",
+        calls.load(), overlapping);
 }
 
 struct Test {
@@ -141,6 +394,7 @@ struct Test {
     bool inPlace = false;
     bool bypass = false;
     bool modeSwitch = false;
+    bool liveAuto = false;
 };
 double modeValue(Mode m) {
     return m == Mode::Manual ? 0. : m == Mode::Singing ? .5 : 1.;
@@ -163,6 +417,38 @@ double control(const Test& test, int i) {
     const int a = i % (16 * H);
     if (a < 8 * H) return double(a) / (8 * H);
     return 1. - double(a - 8 * H) / (8 * H);
+}
+// Test timelines are in absolute input samples. Mid-hop steps, including
+// changes to the inactive time, must survive arbitrary host partitions.
+convturn::AutoSettings settingsAt(int i) {
+    i %= 64 * H;
+    return {.tonic = i < 20 * H + 13 ? 0
+                     : i < 37 * H    ? 10
+                                     : 1,
+            .scale = i < 16 * H + 1   ? convturn::Scale::Chromatic
+                     : i < 35 * H - 1 ? convturn::Scale::Major
+                                      : convturn::Scale::Minor,
+            .strength = i < 22 * H       ? .7
+                        : i < 27 * H + 1 ? 0.
+                        : i < 48 * H     ? .55
+                                         : 1.,
+            .singingRetuneMs = i < 14 * H         ? 31.
+                               : i < 24 * H + 127 ? 0.
+                                                  : 200.,
+            .speechRetuneMs = i < 18 * H + 1    ? 120.
+                              : i < 39 * H + 19 ? 0.
+                                                : 7.};
+}
+Parameters autoPoints(int i) {
+    const auto s = settingsAt(i);
+    return {0.,
+            0.,
+            0.,
+            *s.singingRetuneMs / 200.,
+            *s.speechRetuneMs / 200.,
+            s.tonic / 11.,
+            int(s.scale) / 2.,
+            s.strength};
 }
 template <class T> double tone(const std::vector<T>& y, double f) {
     constexpr int length = 64 * H;
@@ -213,15 +499,23 @@ void run(IComponent& component, IAudioProcessor& processor, const Test& test,
             out.channelBuffers64 = &dst;
         }
         if (start >= n) in.silenceFlags = 1;
-        ParameterChanges points(3);
+        ParameterChanges points(count);
         for (int i = 0; i < countNow; ++i) {
             const int k = start + i;
             if (!k || (test.automate && (i == countNow - 1 || k % (8 * H) == 0)))
                 point(points, Pitch, i, control(test, k));
-            if (!k || isDry(test, k) != isDry(test, k - 1))
-                point(points, Bypass, i, isDry(test, k) ? 1. : 0.);
+            if (!k || isDry(test, k) != isDry(test, k - 1)) {
+                const bool dry = isDry(test, k);
+                const double value = test.liveAuto ? (dry ? .5 : .499999) : double(dry);
+                point(points, Bypass, i, value);
+            }
             if (!k || activeMode(test, k) != activeMode(test, k - 1))
                 point(points, Auto, i, modeValue(activeMode(test, k)));
+            if (test.liveAuto) {
+                const auto current = autoPoints(k), previous = autoPoints(k - 1);
+                for (ParamID id = 3; id < count; ++id)
+                    if (!k || current[id] != previous[id]) point(points, id, i, current[id]);
+            }
         }
         ProcessData data;
         data.symbolicSampleSize = format;
@@ -300,6 +594,7 @@ void run(IComponent& component, IAudioProcessor& processor, const Test& test,
             x[i] = source[start + i];
             r[i] = 1. + .4 * (control(test, start + i) - .5);
         }
+        if (test.liveAuto) require(reference.setAutoSettings(settingsAt(start)), "reference automation");
         require(reference.process(x.data(), y.data(), r.data(), activeMode(test, start), false),
                 "native reference");
         for (int i = 0; i < H; ++i)
@@ -403,9 +698,11 @@ void checkWorker(IComponent& component, IAudioProcessor& processor) {
     std::puts("worker calls=64 lowHz=74.5 ratio=1.1 parity=pass");
 }
 
+#include "StreamChecks.inc"
+
 int main(int argc, char** argv) try {
     require(argc == 2 || argc == 3,
-            "ct_vst_host path/to/ConvTurnRT.vst3 [--audit|--voice=singing|--voice=speech]");
+            "ct_vst_host path/to/ConvTurnRT.vst3 [--stream|--audit|--voice=singing|--voice=speech]");
     const auto utf8 = std::filesystem::canonical(argv[1]).u8string();
     const std::string path(utf8.begin(), utf8.end());
     std::string error;
@@ -425,18 +722,8 @@ int main(int argc, char** argv) try {
     std::printf("bundle=%s vendor=%s classes=%u latency=%u tail=%u sr=%d\n", path.c_str(),
                 factory.info().vendor().c_str(), factory.classCount(), processor->getLatencySamples(),
                 processor->getTailSamples(), sr);
-    SpeakerArrangement arrangement = SpeakerArr::kStereo;
-    require(processor->setBusArrangements(&arrangement, 1, &arrangement, 1) == kResultFalse,
-            "reject stereo");
-    arrangement = SpeakerArr::kMono;
-    require(processor->setBusArrangements(&arrangement, 1, &arrangement, 1) == kResultTrue,
-            "accept mono");
-    for (double rate : {-1., 0., NAN * 1.}) {
-        ProcessSetup bad{kRealtime, kSample32, 256, rate};
-        require(processor->setupProcessing(bad) == kResultFalse, "reject unsupported rate");
-    }
-    std::puts("stereo=reject mono=pass invalidRate=reject");
-    for (double rate : {44100., 96000.}) {
+    streams::checkFormats(*component, *processor);
+    for (double rate : {32000., 192000.}) {
         ProcessSetup fallback{kRealtime, kSample64, 2 * H, rate};
         require(processor->setupProcessing(fallback) == kResultTrue, "dry safety mode");
         require(component->setActive(true) == kResultTrue &&
@@ -470,6 +757,7 @@ int main(int argc, char** argv) try {
     const std::vector<int> variable{1, 17, 73, 191, 512, 127, 64, 3, 256, 193};
     Audit audit;
     const bool watch = argc == 3 && std::string(argv[2]) == "--audit";
+    const bool streamsOnly = argc == 3 && std::string(argv[2]) == "--stream";
     if (watch) audit.install();
     if (argc == 2 || watch) {
         std::puts("var=1,17,73,191,512,127,64,3,256,193 synthetic=221Hz "
@@ -486,7 +774,12 @@ int main(int argc, char** argv) try {
         run<double>(*component, *processor, {"auto_talk", 0, Mode::Speech}, variable);
         run<double>(*component, *processor, {"switch", 1, Mode::Manual, false, true, false, true},
                     variable);
-    } else {
+        Test live{"auto_steps", 0, Mode::Manual, true, true, false, true, true};
+        for (int size : {64, 128, 256, 512})
+            run<double>(*component, *processor, live, {size});
+        run<float>(*component, *processor, live, variable);
+        run<double>(*component, *processor, live, variable);
+    } else if (!streamsOnly) {
         const std::string option = argv[2];
         require(option == "--voice=singing" || option == "--voice=speech", "unknown option");
         std::vector<double> x;
@@ -502,11 +795,20 @@ int main(int argc, char** argv) try {
                 "expected mono f64 48 kHz stdin");
         std::printf("material_samples=%zu mode=%s\n", x.size(), option.c_str());
         run<double>(*component, *processor, {"voice-1", -1, Mode::Manual}, variable, x);
-        run<double>(*component, *processor,
-                    {"voice_auto", 0, option == "--voice=speech" ? Mode::Speech : Mode::Singing}, {256},
-                    x);
+        const auto mode = option == "--voice=speech" ? Mode::Speech : Mode::Singing;
+        run<double>(*component, *processor, {"voice_auto", 0, mode}, {256}, x);
+        run<double>(*component, *processor, {"voice_steps", 0, mode, false, true, false, false, true},
+                    variable, x);
     }
-    if (argc == 2) checkWorker(*component, *processor);
+    if (argc == 2) {
+        checkHopBoundary(*component, *processor);
+        checkConcurrentState(*component, *processor);
+        checkWorker(*component, *processor);
+    }
+    if (streamsOnly || watch) {
+        if (watch) std::printf("48k original matrix calls=%zu\n", Audit::callbacks);
+        streams::check(*component, *processor);
+    }
     if (watch) {
         std::printf("plugin process calls=%zu events=%zu allocations=%zu frees=%zu\n", Audit::callbacks,
                     Audit::events, Audit::allocations, Audit::frees);

@@ -18,18 +18,17 @@ void testLifetime(NSView* root, IEditController& ctl, Handler& handler,
     auto second = owned(ctl.createView(ViewType::kEditor));
     ViewRect size{};
     verify(second && isolated && second->getSize(&size) == kResultTrue && size.getWidth() == 832 &&
-               size.getHeight() == 448 && second->canResize() == kResultFalse,
+               size.getHeight() == 568 && second->canResize() == kResultFalse,
            "fixed size");
 #ifndef CT_APPKIT_EDITOR
     // Windows hosts can supply display scale before the frame is available.
     FUnknownPtr<IPlugViewContentScaleSupport> dpi(second);
     verify(dpi && dpi->setContentScaleFactor(0.f) != kResultTrue &&
                dpi->setContentScaleFactor(1.25f) == kResultTrue &&
-               second->getSize(&size) == kResultTrue &&
-               size.getWidth() == 1040 && size.getHeight() == 560 &&
-               dpi->setContentScaleFactor(1.f) == kResultTrue &&
-               second->getSize(&size) == kResultTrue &&
-               size.getWidth() == 832 && size.getHeight() == 448,
+               second->getSize(&size) == kResultTrue && size.getWidth() == 1040 &&
+               size.getHeight() == 710 && dpi->setContentScaleFactor(1.f) == kResultTrue &&
+               second->getSize(&size) == kResultTrue && size.getWidth() == 832 &&
+               size.getHeight() == 568,
            "editor scale before attachment");
 #endif
     ViewRect odd{23, 51, 900, 600};
@@ -63,6 +62,8 @@ void testLifetime(NSView* root, IEditController& ctl, Handler& handler,
                second->attached((__bridge void*)extra, kPlatformTypeNSView) == kResultTrue &&
                second->attached((__bridge void*)extra, kPlatformTypeNSView) == kResultFalse,
            "exclusive attachment");
+    prepareCapture(extra);
+    prepareCapture(parallel);
     int before = handler.gestures;
     click(extra, Hit::plus);
     verify(dialShows(snapshot(root), 1.) && dialShows(snapshot(parallel), 0.) &&
@@ -95,6 +96,7 @@ void testLifetime(NSView* root, IEditController& ctl, Handler& handler,
                    "automate while detached");
             verify(second->attached((__bridge void*)extra, kPlatformTypeNSView) == kResultTrue,
                    "reattach editor");
+            prepareCapture(extra);
             auto image = snapshot(extra);
             verify(dark(image) && dialShows(image, ctl.normalizedParamToPlain(Pitch, (n % 7) / 6.)),
                    "reattach theme and pitch");
@@ -118,6 +120,6 @@ void testLifetime(NSView* root, IEditController& ctl, Handler& handler,
     isolated = nullptr;
     other->setComponentHandler(nullptr);
     verify(other->terminate() == kResultTrue, "terminate second controller");
-    std::puts("size=832x448 fixed=pass badAttach=reject twoViews=sync twoInstances=isolated reattach=32 "
+    std::puts("size=832x568 fixed=pass badAttach=reject twoViews=sync twoInstances=isolated reattach=32 "
               "parentHierarchy=preserved");
 }

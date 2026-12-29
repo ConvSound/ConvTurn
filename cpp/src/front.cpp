@@ -721,46 +721,28 @@ bool landed(const double* x, int n) noexcept {
     return !cycle(x, n).amp || deviation(p - 16, 16) < 3. || deviation(p - min(21, n), min(21, n)) < 4.;
 }
 
-// Prepare the ordered MIDI targets and both smoothing coefficients once.
-// They survive voice dropouts, mode changes and stream resets.
-struct Tuning {
+// All targets are immutable. A key or scale change selects a different row,
+// even if automation visits a new key on every hop.
+struct NoteSet {
     int notes[128]{};
     int count = 0;
-    double strength;
-    double singingAlpha, speechAlpha;
+    bool contains[12]{};
 
-    explicit Tuning(const AutoSettings& settings) : strength(settings.strength) {
-        if (settings.tonic < 0 || settings.tonic > 11)
-            throw std::invalid_argument("tonic must be in [0, 11]");
-        if (!(strength >= 0. && strength <= 1.))
-            throw std::invalid_argument("strength must be in [0, 1]");
-        if (settings.retuneMs && (!std::isfinite(*settings.retuneMs) || *settings.retuneMs < 0.))
-            throw std::invalid_argument("retuneMs must be finite and nonnegative");
-
-        std::array<bool, 12> enabled{};
-        switch (settings.scale) {
-        case Scale::Chromatic:
-            enabled.fill(true);
-            break;
-        case Scale::Major:
+    constexpr NoteSet() = default;
+    constexpr NoteSet(Scale scale, int tonic) {
+        bool enabled[12]{};
+        if (scale == Scale::Major) {
             for (int degree : {0, 2, 4, 5, 7, 9, 11})
                 enabled[degree] = true;
-            break;
-        case Scale::Minor:
+        } else if (scale == Scale::Minor) {
             for (int degree : {0, 2, 3, 5, 7, 8, 10})
                 enabled[degree] = true;
-            break;
-        default:
-            throw std::invalid_argument("unknown scale");
         }
-        for (int note = 0; note < 128; ++note) {
-            if (enabled[(note + 12 - settings.tonic) % 12]) notes[count++] = note;
-        }
-        auto alpha = [](double ms) { return ms == 0. ? 1. : -std::expm1(-1000. * (H / SR) / ms); };
-        singingAlpha = alpha(settings.retuneMs.value_or(14.));
-        speechAlpha = alpha(settings.retuneMs.value_or(80.));
+        for (int i = 0; i < 12; ++i)
+            contains[i] = scale == Scale::Chromatic || enabled[(i + 12 - tonic) % 12];
+        for (int note = 0; note < 128; ++note)
+            if (contains[note % 12]) notes[count++] = note;
     }
-
     int nearest(double midi) const noexcept {
         const int* above = std::lower_bound(notes, notes + count, midi);
         if (above == notes) return *above;
@@ -771,15 +753,66 @@ struct Tuning {
     }
 };
 
+constexpr NoteSet chromatic(Scale::Chromatic, 0);
+constexpr auto scales = [] {
+    // Chromatic is independent of the key. The remaining rows are in C..B order.
+    std::array<NoteSet, 24> rows{};
+    for (int key = 0; key < 12; ++key) {
+        rows[key] = NoteSet(Scale::Major, key);
+        rows[key + 12] = NoteSet(Scale::Minor, key);
+    }
+    return rows;
+}();
+
+struct Tuning {
+    const NoteSet* notes = &chromatic;
+    double strength = 1.;
+    double singingMs = -1., speechMs = -1., singingAlpha = 0., speechAlpha = 0.;
+
+    bool set(const AutoSettings& settings) noexcept {
+        auto valid = [](std::optional<double> ms) { return !ms || (std::isfinite(*ms) && *ms >= 0.); };
+        if (settings.tonic < 0 || settings.tonic > 11 ||
+            !(settings.strength >= 0. && settings.strength <= 1.) || !valid(settings.retuneMs) ||
+            !valid(settings.singingRetuneMs) || !valid(settings.speechRetuneMs))
+            return false;
+        switch (settings.scale) {
+        case Scale::Chromatic:
+            notes = &chromatic;
+            break;
+        case Scale::Major:
+            notes = &scales[settings.tonic];
+            break;
+        case Scale::Minor:
+            notes = &scales[12 + settings.tonic];
+            break;
+        default:
+            return false;
+        }
+        strength = settings.strength;
+        auto update = [](double ms, double& previous, double& alpha) {
+            if (ms == previous) return;
+            previous = ms;
+            alpha = ms == 0. ? 1. : -std::expm1(-1000. * (H / SR) / ms);
+        };
+        update(settings.singingRetuneMs.value_or(settings.retuneMs.value_or(14.)), singingMs,
+               singingAlpha);
+        update(settings.speechRetuneMs.value_or(settings.retuneMs.value_or(80.)), speechMs, speechAlpha);
+        return true;
+    }
+};
+
 struct Selector {
     int target = -1;
     double cents = 0;
-    double update(double hz, double alpha, const Tuning& tuning) noexcept {
+    double select(double hz, const Tuning& tuning) noexcept {
         double midi = 69 + 12 * std::log2(hz / 440.);
-        int nearest = tuning.nearest(midi);
+        int nearest = tuning.notes->nearest(midi);
         // Keep the current note until ten cents beyond the midpoint.
         if (target < 0 || abs(midi - nearest) + .20 < abs(midi - target)) target = nearest;
-        cents += alpha * (100. * (target - midi) * tuning.strength - cents);
+        return 100. * (target - midi);
+    }
+    double smooth(double error, double alpha, const Tuning& tuning) noexcept {
+        cents += alpha * (error * tuning.strength - cents);
         return cents;
     }
 };
@@ -790,7 +823,7 @@ struct Corrector {
     NoteReader reader;
     Selector inner;
     int n = 0, age = 0, ttl = 0, handoff = 0;
-    double anchor = 0, limit = 0, glide = 0, history[Window]{};
+    double anchor = 0, limit = 0, glide = 0, heldStrength = 0, history[Window]{};
     struct Observation {
         double center = 0, trust = 0;
         bool jump = false;
@@ -842,26 +875,42 @@ struct Corrector {
         return {};
     }
     double update(double hz, Mode mode, const Tuning& tuning) noexcept {
-        if (mode == Mode::Speech) return inner.update(hz, tuning.speechAlpha, tuning);
+        if (mode == Mode::Speech)
+            return inner.smooth(inner.select(hz, tuning), tuning.speechAlpha, tuning);
         const double alpha = tuning.singingAlpha;
-        const double old = glide;
         const int last = inner.target;
         auto obs = observe(1200. * std::log2(hz / 440.));
+        const double error =
+            obs.trust > 0 ? inner.select(440. * std::exp2(obs.center / 1200.), tuning) : 0.;
+        if (obs.jump || last != inner.target) {
+            bool crossing = last >= 0 && abs(last - inner.target) == 1 && !obs.jump &&
+                            glide * (inner.target - last) < 0.;
+            handoff = crossing ? Hold : 0;
+        }
+        // Only a handoff rate-limits an already weighted offset. Its old
+        // offsets and the new limit must use the same strength on a drop.
+        // Elsewhere leave retuning symmetric. Track its effective strength
+        // so a drop just BEFORE a crossing cannot strand a large offset.
+        if (handoff && tuning.strength < heldStrength) {
+            const double scale = tuning.strength / heldStrength;
+            inner.cents *= scale;
+            glide *= scale;
+        }
+        if (handoff || last < 0 || tuning.strength == 0.)
+            heldStrength = tuning.strength;
+        else
+            heldStrength += obs.trust * alpha * (tuning.strength - heldStrength);
+        const double old = glide;
         if (obs.trust > 0) {
             age = 0;
             const double start = inner.cents;
-            double desired = inner.update(440. * std::exp2(obs.center / 1200.), alpha, tuning);
+            double desired = inner.smooth(error, alpha, tuning);
             inner.cents = start + obs.trust * (desired - start);
         } else {
             age = min(Hold + 1, age + 1);
             if (age > Hold) inner.cents *= 1. - min(.055, alpha);
         }
         glide = inner.cents;
-        if (obs.jump || last != inner.target) {
-            bool crossing = last >= 0 && abs(last - inner.target) == 1 && !obs.jump &&
-                            old * (inner.target - last) < 0.;
-            handoff = crossing ? Hold : 0;
-        }
         if (handoff) {
             double lim = tuning.strength * max(4., alpha * 12.6);
             if (abs(glide - old) > lim) glide = old + std::copysign(lim, glide - old);
@@ -1099,7 +1148,7 @@ struct Bank {
         if (best < .92 * power || (H - change.sample) * (change.k + 1) * turns < 1.25) return {};
         return change;
     }
-    void estimate(Frame& f, double avg) noexcept {
+    void estimate(Frame& f, double avg, bool lastFallbackOnly) noexcept {
         int n = f.n = min(K, int(Top / avg) + 3);
         const double* input = f.signal + f.m - H;
         double gains[K], fade[K], norm = 0;
@@ -1135,6 +1184,9 @@ struct Bank {
             residual[i] = input[i] - prior;
         }
         Change change = event(residual, min(n, int(4500. / avg)), avg / SR, mass);
+        // A new event starts a hold in the pressure projector. Its complete
+        // fallback is required even if this hop was eligible on entry.
+        lastFallbackOnly = lastFallbackOnly && change.sample == H;
         const double decay = std::exp(-1000. / (4.5 * SR));
         // Forward substitution of the strictly lower triangular error kernel.
         // Its contribution at i depends only on the rank-n running correction.
@@ -1152,7 +1204,10 @@ struct Bank {
                 C slow = (1. - decay) * conjmul(w[k], z) + decay * history.target[k];
                 history.target[k] = slow;
                 f.z[i][k] = z;
-                f.fallback[i][k] = z + (mul(slow, w[k]) - z) * fade[k];
+                // Never skip the coefficient recurrence or its final output.
+                // The next hop seeds history.target from row H - 1.
+                if (!lastFallbackOnly || i == H - 1)
+                    f.fallback[i][k] = z + (mul(slow, w[k]) - z) * fade[k];
             }
             if (i >= change.sample) {
                 f.z[i][change.k] += step;
@@ -1175,8 +1230,10 @@ struct Bank {
 } // namespace
 
 struct Front::State {
-    explicit State(const AutoSettings& settings) : tuning(settings) {}
-    const Tuning tuning;
+    explicit State(const AutoSettings& settings) {
+        if (!tuning.set(settings)) throw std::invalid_argument("invalid Auto settings");
+    }
+    Tuning tuning;
     Analysis analysis{};
     Corrector correct;
     Mode mode = Mode::Manual;
@@ -1185,6 +1242,12 @@ struct Front::State {
 
 Front::Front(const AutoSettings& settings) : state(std::make_unique<State>(settings)) {}
 Front::~Front() = default;
+bool Front::setAutoSettings(const AutoSettings& settings) noexcept {
+    return state->tuning.set(settings);
+}
+bool Front::dryAuto() const noexcept {
+    return state->tuning.strength == 0.;
+}
 void Front::reset() noexcept {
     state->mode = Mode::Manual;
     state->correct = {};
@@ -1234,7 +1297,15 @@ void Front::controls(Frame& f, Mode mode) noexcept {
     double cents = 0.;
     if (f.voiced) {
         f.note = c.reader.read(f);
-        cents = c.update(f.note, mode, state->tuning);
+        const auto& tuning = state->tuning;
+        // A disallowed old target must not survive hysteresis or a singing
+        // hold. Keep the pitch reader, observations and displacement intact.
+        if (c.inner.target >= 0 && !tuning.notes->contains[c.inner.target % 12]) c.inner.target = -1;
+        if (c.inner.target < 0 || tuning.strength == 0.) {
+            c.inner.cents = c.glide = 0.;
+            c.handoff = 0;
+        }
+        cents = c.update(f.note, mode, tuning);
         f.target = max(c.inner.target, 0);
     }
     std::fill_n(f.ratio, H, std::exp2(cents / 1200.));
@@ -1250,7 +1321,7 @@ void Front::rebind(Frame& f, int a, int b) noexcept {
     remap(f.freeze, a, b);
     s.trusted = 0.;
 }
-void Front::source(Frame& f) noexcept {
+void Front::source(Frame& f, bool lastFallbackOnly) noexcept {
     auto& bank = state->bank;
     double avg = mean(f.hz);
     if (!f.live && f.voiced) bank.primer.prime(f, avg, bank.history);
@@ -1259,6 +1330,6 @@ void Front::source(Frame& f) noexcept {
                            state->analysis.spectrum);
     else
         std::copy_n(f.history, f.m, f.signal);
-    bank.estimate(f, avg);
+    bank.estimate(f, avg, lastFallbackOnly);
 }
 } // namespace convturn

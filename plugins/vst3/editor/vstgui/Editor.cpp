@@ -20,7 +20,7 @@ class PanelTemplate final : public VSTGUI::UIDescription {
         "vstgui-ui-description": {
             "version": "1",
             "templates": {
-                "ConvTurn": {"attributes": {"class": "CView", "size": "832, 448"}}
+                "ConvTurn": {"attributes": {"class": "CView", "size": "832, 568"}}
             }
         }
     })";

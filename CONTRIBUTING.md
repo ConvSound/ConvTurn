@@ -1,9 +1,20 @@
 # Contributing to ConvTurn
 
-Reports, reproducible examples, documentation corrections and design
-discussions are welcome. Please use synthetic examples or recordings you
-have permission to share. Never attach a private voice recording without
-the necessary consent and redistribution rights.
+## Share what you hear
+
+Hear something off in the [examples](https://github.com/ConvSound/ConvTurn#listen)?
+[Open an issue](https://github.com/ConvSound/ConvTurn/issues/new) with the
+singer, the setting and a timestamp. Describe what you hear in your own words.
+
+For a plug-in issue, tell us which DAW and operating system you use and
+how to reproduce the problem. If you know the plug-in version, session
+sample rate, buffer size and track layout (mono or stereo), include them too.
+
+No recording is required. If you share audio, use a synthetic example or
+a recording you have permission to redistribute. Get the speaker's or
+singer's consent before sharing a private recording.
+
+We also welcome [questions, suggestions and documentation corrections](https://github.com/ConvSound/ConvTurn/issues).
 
 ## Before sending code
 

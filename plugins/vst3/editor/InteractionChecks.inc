@@ -34,7 +34,6 @@ void testPointer(NSView* root, IPlugView& view, IEditController& ctl, Handler& h
         locate(id, Auto);
     locate(Hit::bypass, Bypass);
     locate(Hit::theme, kNoParamId);
-    std::puts("IParameterFinder=pass hits=10");
     hostPitch(0.);
     int start = handler.gestures;
     click(root, Hit::plus);
@@ -78,23 +77,27 @@ void testPointer(NSView* root, IPlugView& view, IEditController& ctl, Handler& h
     verify(modeShown(snapshot(root), 1) && !handler.editing && handler.valid,
            "interrupted drag not closed");
     expected(-.74, "interrupted drag");
-    start = handler.gestures;
-    click(root, Hit::reset);
+    for (auto part : {Hit::dial, Hit::value, Hit::reset, Hit::minus, Hit::plus})
+        locate(part, SingingRetune);
+    locate(Hit::keyPrev, Tonic);
+    locate(Hit::keyNext, Tonic);
+    for (auto part : {Hit::chromatic, Hit::major, Hit::minor})
+        locate(part, NoteScale);
+    locate(Hit::strength, Strength);
+    std::puts("IParameterFinder=pass dial=Pitch/SingingRetune key=pass scale=pass strength=pass");
     click(root, Hit::plus);
+    verify(ctl.getParamNormalized(SingingRetune) == .075 && handler.lastId == SingingRetune,
+           "singing edit");
     click(root, Hit::dial, 2);
-    click(root, Hit::value);
-    verify(handler.gestures == start && !handler.editing, "disabled pitch accepted edit");
-#ifdef CT_APPKIT_EDITOR
-    verify(!numberField(root).currentEditor && ![control(root, @"ct.pitch") accessibilityPerformDecrement],
-           "disabled native control accepted edit");
-#endif
+    verify(ctl.getParamNormalized(SingingRetune) == .07, "singing reset");
+    expected(-.74, "retune changed manual pitch");
     hostPitch(-2.25);
     click(root, Hit::manual);
     expected(-2.25, "automation while Auto");
     click(root, Hit::reset);
     expected(0., "mouse reset");
     std::puts("NSWindow clicks=pass doubleClick=pass drag=oneGesture threeUpdates=pass fine=pass "
-              "interrupted=pass autoLock=pass");
+              "interrupted=pass dialMapping=pass");
     auto type = [&](const char* value, int16 commit) {
         click(root, Hit::value);
 #ifdef CT_APPKIT_EDITOR
@@ -189,10 +192,169 @@ void testPointer(NSView* root, IPlugView& view, IEditController& ctl, Handler& h
     for (double b : {0., .499999, .5, 1., 0.}) {
         verify(ctl.setParamNormalized(Bypass, b) == kResultTrue, "discrete Bypass");
         verify(active(snapshot(root)) == (b < .5), "bypass threshold");
+        if (b == .5) {
+            String128 label{};
+            verify(ctl.getParamStringByValue(Bypass, b, label) == kResultTrue, "bypass text");
+            std::printf("bypass midpoint indicator=Bypassed text=%s\n",
+                        strcmp16(label, STR16("On")) == 0 ? "On" : "Off");
+            verify(strcmp16(label, STR16("On")) == 0, "bypass midpoint label");
+        }
     }
     verify(ctl.setParamNormalized(Auto, 0.) == kResultTrue && handler.gestures == start &&
                handler.valid && !handler.editing,
            "automation feedback");
     std::puts("keyboardTab=pass keys=pass hostShortcuts=pass autoBoundaries=7 bypassBoundaries=5 "
               "automationEcho=0");
+    auto plain = [&](ParamID id) { return ctl.normalizedParamToPlain(id, ctl.getParamNormalized(id)); };
+    auto checkAuto = [&](int m, int singing, int speech) {
+        const int ms = m == 1 ? singing : speech;
+        auto image = snapshot(root);
+        verify(plain(SingingRetune) == singing && plain(SpeechRetune) == speech && modeShown(image, m) &&
+                   dialShows(image, ms, true),
+               "retune knob or time memory");
+        verify(handler.valid && !handler.editing, "unbalanced retune gesture");
+#ifdef CT_APPKIT_EDITOR
+        verify(accessibleState(root, 0., m, false, ms) && numberField(root).intValue == ms,
+               "accessible retune readout");
+#endif
+    };
+    click(root, Hit::singing);
+    type("40", KEY_RETURN);
+    checkAuto(1, 40, 80);
+    start = handler.gestures;
+    handler.denyBegin = true;
+    click(root, Hit::plus);
+    handler.denyBegin = false;
+    verify(handler.gestures == start && !handler.editing, "refused begin left an edit");
+    handler.denyPerform = true;
+    click(root, Hit::minus);
+    handler.denyPerform = false;
+    checkAuto(1, 40, 80);
+    verify(handler.gestures == start + 1 && handler.valid && !handler.editing,
+           "refused value was not rolled back");
+    std::puts("hostRefusedBegin=noEdit hostRefusedValue=restored");
+    start = handler.gestures;
+    mouse(root, NSEventTypeLeftMouseDown);
+    mouse(root, NSEventTypeLeftMouseDragged, 4.);
+    mouse(root, NSEventTypeLeftMouseDragged, 14., 1, NSEventModifierFlagShift);
+    verify(handler.editing && handler.lastId == SingingRetune && plain(SingingRetune) == 45.,
+           "fine retune drag");
+    verify(ctl.setParamNormalized(Auto, 1.) == kResultTrue, "speech interrupts singing drag");
+    mouse(root, NSEventTypeLeftMouseDragged, 55.);
+    mouse(root, NSEventTypeLeftMouseUp, 55.);
+    verify(handler.gestures == start + 1 && handler.lastId == SingingRetune, "edit changed tracks");
+    checkAuto(2, 45, 80);
+    for (auto part : {Hit::dial, Hit::value, Hit::reset, Hit::minus, Hit::plus})
+        locate(part, SpeechRetune);
+    type("0", KEY_RETURN);
+    checkAuto(2, 45, 0);
+    start = handler.gestures;
+    click(root, Hit::minus);
+    verify(handler.gestures == start, "wrote past minimum retune");
+    click(root, Hit::dial);
+    key(KEY_UP);
+    key(KEY_RIGHT, kShiftKey);
+    checkAuto(2, 45, 11);
+    type("250", KEY_RETURN);
+    checkAuto(2, 45, 200);
+    start = handler.gestures;
+    verify(ctl.setParamNormalized(SpeechRetune, .999) == kResultTrue && plain(SpeechRetune) == 200.,
+           "off-grid time not rounded");
+    click(root, Hit::plus);
+    verify(handler.gestures == start, "phantom edit at rounded maximum");
+    click(root, Hit::reset);
+    click(root, Hit::singing);
+    checkAuto(1, 45, 80);
+    type("40", KEY_RETURN);
+    click(root, Hit::keyPrev);
+    verify(plain(Tonic) == 11 && handler.lastId == Tonic, "key wrap");
+    key(KEY_RIGHT);
+    verify(plain(Tonic) == 0, "key keyboard");
+    click(root, Hit::keyNext);
+    verify(plain(Tonic) == 1, "key increment");
+    click(root, Hit::major);
+    verify(plain(NoteScale) == 1 && handler.lastId == NoteScale, "major edit");
+    key(KEY_RIGHT);
+    verify(plain(NoteScale) == 2, "natural minor keyboard");
+    key(KEY_TAB);
+    key(KEY_HOME);
+    verify(plain(Strength) == 0. && !active(snapshot(root)) && tuningShown(snapshot(root), 2, 0),
+           "strength zero dry status");
+    key(KEY_RIGHT, kShiftKey);
+    verify(plain(Strength) == 10., "strength keyboard");
+    start = handler.gestures;
+    int beforeReset = handler.performs;
+    click(root, Hit::strength, 2);
+    waitForStrengthClick();
+    std::printf("strengthDoubleClick from=10 to=%.0f writes=%d gestures=%d\n", plain(Strength),
+                handler.performs - beforeReset, handler.gestures - start);
+    verify(plain(Strength) == 100. && handler.performs == beforeReset + 1 &&
+               handler.gestures == start + 1 && handler.lastId == Strength && !handler.editing &&
+               handler.valid,
+           "double-click sent an intermediate Strength edit");
+    beforeReset = handler.performs;
+    start = handler.gestures;
+    click(root, Hit::strength, 2);
+    waitForStrengthClick();
+    verify(plain(Strength) == 100. && handler.performs == beforeReset && handler.gestures == start,
+           "redundant Strength reset");
+    click(root, Hit::strength);
+    verify(plain(Strength) == 100. && handler.performs == beforeReset,
+           "Strength single click changed before double-click timeout");
+    verify(ctl.setParamNormalized(Strength, .37) == kResultTrue, "host Strength update");
+    waitForStrengthClick();
+    verify(plain(Strength) == 37. && handler.performs == beforeReset,
+           "pending Strength click overwrote host automation");
+    click(root, Hit::strength);
+    view.onFocus(false);
+    waitForStrengthClick();
+    verify(plain(Strength) == 37. && handler.performs == beforeReset,
+           "pending Strength click survived focus loss");
+    click(root, Hit::strength);
+    waitForStrengthClick();
+    verify(plain(Strength) == 50. && handler.performs == beforeReset + 1 &&
+               handler.gestures == start + 1 && !handler.editing && handler.valid,
+           "Strength single click");
+    std::puts("strengthResetAt100=noEdit hostChange=cancel focusLoss=cancel singleClick=oneEdit");
+    verify(ctl.setParamNormalized(Strength, .10) == kResultTrue, "restore slider start");
+    start = handler.gestures;
+    auto slider = [&](NSEventType event, double offset) {
+        mouse(root, event, 0., 1, 0, Hit::strength, offset);
+    };
+    slider(NSEventTypeLeftMouseDown, 0.);
+    slider(NSEventTypeLeftMouseDragged, 1.);
+    verify(!handler.editing && plain(Strength) == 10., "Strength pointer jitter opened a drag");
+    slider(NSEventTypeLeftMouseDragged, 56.);
+    verify(handler.editing && plain(Strength) == 75., "slider drag");
+    verify(ctl.setParamNormalized(Auto, 1.) == kResultTrue && handler.editing &&
+               handler.lastId == Strength && handler.gestures == start,
+           "mode automation interrupted an unrelated Strength drag");
+    slider(NSEventTypeLeftMouseDragged, 45.);
+    slider(NSEventTypeLeftMouseUp, 45.);
+    verify(handler.lastId == Strength && plain(Strength) == 70. && handler.gestures == start + 1 &&
+               !handler.editing && handler.valid,
+           "strength gesture");
+    verify(ctl.setParamNormalized(Auto, .5) == kResultTrue, "restore Singing after slider drag");
+    click(root, Hit::keyPrev);
+    click(root, Hit::major);
+    view.onFocus(false);
+    verify(tuningShown(snapshot(root), 1, 70), "manual scale or strength not drawn");
+    capture(root, directory, @"singing-major", 1);
+    capture(root, directory, @"singing-major", 2);
+    click(root, Hit::value);
+    key(0, 0, u'9');
+    start = handler.gestures;
+    verify(ctl.setParamNormalized(Auto, 1.) == kResultTrue &&
+               ctl.setParamNormalized(SingingRetune, 0.) == kResultTrue &&
+               ctl.setParamNormalized(SpeechRetune, .625) == kResultTrue,
+           "automation during text entry");
+    view.onFocus(false);
+    checkAuto(2, 0, 125);
+    verify(handler.gestures == start, "stale text overwrote automated retune");
+    click(root, Hit::manual);
+    expected(0., "manual memory");
+    for (auto id : {SingingRetune, SpeechRetune, Tonic, NoteScale, Strength})
+        verify(ctl.setParamNormalized(id, defaults[id]) == kResultTrue, "restore Auto defaults");
+    std::puts("retune=independent dial=0..200 interruptedDrag=balanced strengthAcrossModes=pass key=wrap scale=3 "
+              "strength=0..100 tab=pass automationEcho=0");
 }

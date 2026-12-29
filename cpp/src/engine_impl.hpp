@@ -9,13 +9,12 @@
 #endif
 namespace convturn {
 struct Engine::Impl {
-    explicit Impl(const AutoSettings& settings) : front(settings), dryAuto(settings.strength == 0.) {}
+    explicit Impl(const AutoSettings& settings) : front(settings) {}
 #ifdef CT_PROFILE
     std::chrono::steady_clock::time_point ts[10]{};
 #endif
     Frame f;
     Front front;
-    const bool dryAuto;
     Pressure pressure;
     Transfer transfer;
     Clock clock;
@@ -23,6 +22,7 @@ struct Engine::Impl {
     Link link;
     Matrix uncolored{};
     bool shifted = false, rendered = false;
+    std::optional<bool> lastAutoDry;
     double distance = 0;
     int bindA = 0, bindB = 0;
     void reset() noexcept;

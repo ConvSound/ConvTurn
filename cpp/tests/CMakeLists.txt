@@ -2,7 +2,7 @@
 if(ct_native_mac)
     add_compile_definitions(CT_USE_ACCELERATE=1)
 endif()
-foreach(check IN ITEMS contract auto pressure_kernels dsp_math)
+foreach(check IN ITEMS contract auto pressure_kernels dsp_math staged stream_adapter)
     add_executable(ct_${check} ${check}.cpp)
     target_include_directories(ct_${check} PRIVATE ../src)
     target_link_libraries(ct_${check} PRIVATE ConvTurn::convturn)

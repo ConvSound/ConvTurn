@@ -15,6 +15,8 @@ from scipy.signal import resample_poly
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build", type=Path, help="CMake Release build directory")
+    parser.add_argument("--mode", choices=("singing", "speech"), default="singing",
+                        help="Auto controller to check on the same two recordings")
     args = parser.parse_args()
     host = args.build / "bin" / "Release" / "ct_vst_host"
     if sys.platform == "win32":
@@ -28,7 +30,7 @@ def main():
         voice = resample_poly(pcm.astype(np.float64) / 32768, 48000, rate)
         print(name, flush=True)
         subprocess.run(
-            [host, plugin, "--voice=singing"], input=voice.astype("<f8").tobytes(), check=True
+            [host, plugin, f"--voice={args.mode}"], input=voice.astype("<f8").tobytes(), check=True
         )
 
 

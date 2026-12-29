@@ -14,7 +14,6 @@ license-files = ["LICENSE", "LICENSING.md", "TRADEMARKS.md"]
 dependencies = ["numpy>=1.26", "scipy>=1.12"]
 keywords = ["audio", "pitch-shifting", "pitch-correction", "vocals", "dsp"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
     "Programming Language :: Python :: 3 :: Only",
     "Topic :: Multimedia :: Sound/Audio :: Analysis",
     "Topic :: Multimedia :: Sound/Audio :: Sound Synthesis",
@@ -22,6 +21,7 @@ classifiers = [
 
 [project.urls]
 Repository = "https://github.com/ConvSound/ConvTurn"
+Issues = "https://github.com/ConvSound/ConvTurn/issues"
 
 [project.scripts]
 convturn = "convturn.__main__:main"

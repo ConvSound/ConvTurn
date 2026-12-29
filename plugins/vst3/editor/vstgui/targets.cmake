@@ -13,6 +13,9 @@ set(snapshots "${CMAKE_CURRENT_LIST_DIR}/Snapshots")
 # VSTGUI library configured in plugins/vst3/CMakeLists.txt.
 target_compile_definitions(vstgui_support PUBLIC VSTGUI_ENABLE_XML_PARSER=0)
 target_sources(ConvTurnRT PRIVATE editor/vstgui/Editor.cpp editor/vstgui/Panel.cpp)
+if(APPLE)
+    target_sources(ConvTurnRT PRIVATE editor/vstgui/ClickInterval.mm)
+endif()
 target_link_libraries(ConvTurnRT PRIVATE vstgui_support)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # VSTGUI keeps its Wayland compile definition private.

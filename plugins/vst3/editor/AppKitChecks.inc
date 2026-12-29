@@ -17,11 +17,15 @@ NSControl* control(NSView* root, NSString* name) {
 NSTextField* numberField(NSView* root) {
     return (NSTextField*)control(root, @"ct.value");
 }
-bool accessibleState(NSView* root, double semitones, int mode, bool bypassed) {
+bool accessibleState(NSView* root, double semitones, int mode, bool bypassed, int ms = -1) {
     auto dial = control(root, @"ct.pitch");
     id value = dial.accessibilityValue;
-    if (![value isKindOfClass:NSNumber.class] || !closeEnough([value doubleValue], semitones) ||
-        dial.enabled != (mode == 0) || numberField(root).enabled != (mode == 0))
+    const double expected = mode ? (ms >= 0 ? ms : mode == 1 ? 14 : 80) : semitones;
+    if (![value isKindOfClass:NSNumber.class] || !closeEnough([value doubleValue], expected) ||
+        !dial.enabled || !numberField(root).enabled ||
+        ![dial.accessibilityLabel containsString:mode == 1   ? @"Singing"
+                                                 : mode == 2 ? @"Speech"
+                                                             : @"Pitch"])
         return false;
     int index = 0;
     for (auto name : {@"ct.manual", @"ct.singing", @"ct.speech"})
@@ -36,7 +40,8 @@ void testAccessibility(NSView* root, IEditController& ctl, Handler& handler) {
         verify(accessibleState(root, st, mode, bypassed), "accessible control state");
         verify(!field.currentEditor, "unrequested numeric edit on attach/automation");
         auto text = [field.stringValue stringByReplacingOccurrencesOfString:@"−" withString:@"-"];
-        verify(std::abs(text.doubleValue - st) < .00501, "visible numeric readout out of sync");
+        verify(std::abs(text.doubleValue - (mode ? mode == 1 ? 14 : 80 : st)) < .00501,
+               "visible numeric readout out of sync");
     };
     auto edit = [&](NSString* name, ParamID parameter, double expected) {
         int before = handler.gestures;
@@ -56,8 +61,26 @@ void testAccessibility(NSView* root, IEditController& ctl, Handler& handler) {
     check(.01);
     edit(@"ct.singing", Auto, .5);
     check(.01, 1);
-    verify(![dial accessibilityPerformDecrement], "disabled pitch accepted edit");
+    edit(@"ct.pitch", SingingRetune, 15. / 200.);
+    edit(@"ct.reset", SingingRetune, .07);
+    auto tonic = control(root, @"ct.key");
+    auto strength = control(root, @"ct.strength");
+    verify([tonic accessibilityPerformDecrement] && ctl.getParamNormalized(Tonic) == 1. &&
+               [tonic.accessibilityValueDescription isEqualToString:@"B"] &&
+               [tonic accessibilityPerformIncrement] && ctl.getParamNormalized(Tonic) == 0.,
+           "key accessibility wrap");
+    edit(@"ct.major", NoteScale, .5);
+    verify([control(root, @"ct.major").accessibilityValue boolValue] &&
+               ![control(root, @"ct.chromatic").accessibilityValue boolValue],
+           "scale accessibility");
+    edit(@"ct.chromatic", NoteScale, 0.);
+    verify([strength accessibilityPerformDecrement] && ctl.getParamNormalized(Strength) == .99 &&
+               [strength.accessibilityValueDescription isEqualToString:@"99 percent"] &&
+               [strength accessibilityPerformIncrement] && ctl.getParamNormalized(Strength) == 1.,
+           "strength accessibility");
     edit(@"ct.speech", Auto, 1.);
+    edit(@"ct.pitch", SpeechRetune, 81. / 200.);
+    edit(@"ct.reset", SpeechRetune, .4);
     edit(@"ct.bypass", Bypass, 1.);
     check(.01, 2, true);
     edit(@"ct.bypass", Bypass, 0.);

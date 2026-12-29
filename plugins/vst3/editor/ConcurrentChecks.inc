@@ -58,7 +58,10 @@ void testConcurrent(NSView* root, const VST3::Hosting::Module::Ptr& module, Host
             input[i][k] = .25 * std::cos(t + .1) + .13 * std::sin(2 * t) + .04 * std::cos(5 * t) +
                           .009 * std::sin(27 * t);
         }
-        values[i] = {.5 + .48 * std::sin(.027 * i), .5 * ((i / 128) % 3), double((i % 191) < 7)};
+        values[i] = {.5 + .48 * std::sin(.027 * i), .5 * ((i / 128) % 3),
+                     double((i % 191) < 7),         (i % 201) / 200.,
+                     (200 - i % 201) / 200.,        (i % 12) / 11.,
+                     ((i / 12) % 3) / 2.,           (i % 101) / 100.};
         auto q = std::make_unique<ParameterChanges>(count);
         for (ParamID id = 0; id < count; ++id) {
             int32 index;
@@ -119,7 +122,8 @@ void testConcurrent(NSView* root, const VST3::Hosting::Module::Ptr& module, Host
                     ui &= closeEnough(ctl.getParamNormalized(id), values[i][id]);
 #ifdef CT_APPKIT_EDITOR
                 ui &= accessibleState(root, ctl.normalizedParamToPlain(Pitch, values[i][Pitch]),
-                                      int(2 * values[i][Auto]), values[i][Bypass] == 1.);
+                                      int(2 * values[i][Auto]), values[i][Bypass] == 1.,
+                                      values[i][Auto] == .5 ? i % 201 : 200 - i % 201);
 #endif
                 [root displayIfNeeded];
                 [CATransaction flush];
@@ -153,12 +157,18 @@ void testConcurrent(NSView* root, const VST3::Hosting::Module::Ptr& module, Host
         Mode mode = values[i][Auto] == 0.   ? Mode::Manual
                     : values[i][Auto] == .5 ? Mode::Singing
                                             : Mode::Speech;
+        verify(reference.setAutoSettings({.tonic = i % 12,
+                                          .scale = static_cast<convturn::Scale>((i / 12) % 3),
+                                          .strength = (i % 101) / 100.,
+                                          .singingRetuneMs = double(i % 201),
+                                          .speechRetuneMs = double(200 - i % 201)}),
+               "concurrent tuning");
         verify(reference.process(input[i].data(), wet.data(), ratios.data(), mode, false),
                "concurrent reference");
         previous = values[i][Bypass] ? input[i] : wet;
     }
     for (ParamID id = 0; id < count; ++id)
-        ctl.setParamNormalized(id, id == Pitch ? .5 : 0.);
+        ctl.setParamNormalized(id, defaults[id]);
     std::sort(times.begin(), times.end());
     auto q = [&](double f) { return times[size_t(std::ceil(f * N)) - 1]; };
     int late =

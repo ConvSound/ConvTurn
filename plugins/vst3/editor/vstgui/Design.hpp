@@ -7,7 +7,7 @@
 #include <iomanip>
 #include <locale>
 #include <map>
-#include <numbers>
+#include "../Controls.hpp"
 #include <sstream>
 #include <string>
 
@@ -98,31 +98,23 @@ struct Canvas {
         else
             circle(x, y, 3.5, p.note, 1.);
     }
-    void dial(CPoint c, double st, bool enabled, bool hover, const Palette& p) const {
-        auto position = [&](double value, double radius) {
-            const double angle = value * 38. * std::numbers::pi / 180.;
+    void dial(CPoint c, double value, bool retune, bool hover, const Palette& p) const {
+        auto position = [&](double v, double radius) {
+            const double angle = ctplugin::dialAngle(retune, v);
             return CPoint{c.x + radius * std::sin(angle), c.y - radius * std::cos(angle)};
         };
-        // Zero is vertical. Each whole step subtends 38 degrees even with
-        // the asymmetric semitone range imposed by the ratio endpoints.
-        for (int i = -38; i <= 31; ++i) {
-            bool major = i % 10 == 0;
-            const double v = i / 10.;
-            double length = major ? 14 : i % 5 == 0 ? 9 : 5;
-            auto color = enabled ? (major ? p.ink : p.note) : p.rule;
-            line(position(v, 92), position(v, 92 + length), color, major ? 2 : 1);
-            if (major) {
-                auto pt = position(v, 121);
-                auto sign = i < 0 ? "−" : i > 0 ? "+" : "";
-                label(sign + std::to_string(std::abs(i / 10)), pt.x, std::round(pt.y) + 5,
-                      14, enabled ? p.ink : p.note, .5, i == 0);
-            }
-        }
-        for (double v : {12. * std::log2(.8), 12. * std::log2(1.2)})
-            line(position(v, 92), position(v, 101), enabled ? p.ink : p.rule, 1.25);
-        circle(c.x, c.y, 82, enabled ? p.ink : p.rule);
-        if (enabled && hover) circle(c.x, c.y, 86, p.note, 1.);
-        line(position(st, 44), position(st, 82), p.bg, 3.);
+        ctplugin::dialTicks(retune, [&](double v, bool major, bool half) {
+            const double length = major ? 14 : half ? 9 : 5;
+            line(position(v, 92), position(v, 92 + length), major ? p.ink : p.note, major ? 2 : 1);
+            if (!major) return;
+            auto pt = position(v, 121);
+            auto sign = retune || !v ? "" : v < 0 ? "−" : "+";
+            label(sign + std::to_string(std::abs(int(v))), pt.x, std::round(pt.y) + 5, 14, p.ink, .5,
+                  !v);
+        });
+        circle(c.x, c.y, 82, p.ink);
+        if (hover) circle(c.x, c.y, 86, p.note, 1.);
+        line(position(value, 44), position(value, 82), p.bg, 3.);
     }
 };
 } // namespace design

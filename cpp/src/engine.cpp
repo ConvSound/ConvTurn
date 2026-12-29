@@ -52,6 +52,7 @@ void Engine::Impl::reset() noexcept {
     carrier = {};
     link = {};
     shifted = rendered = false;
+    lastAutoDry.reset();
     distance = 0;
     bindA = bindB = 0;
 }
@@ -240,6 +241,9 @@ void Engine::Impl::process(const double* x, double* y, Mode mode) noexcept {
 Engine::Engine() : Engine(AutoSettings{}) {}
 Engine::Engine(AutoSettings settings) : p(std::make_unique<Impl>(settings)) {}
 Engine::~Engine() = default;
+bool Engine::setAutoSettings(const AutoSettings& settings) noexcept {
+    return p->front.setAutoSettings(settings);
+}
 void Engine::reset() noexcept {
     p->reset();
 }
@@ -269,11 +273,24 @@ bool Engine::process(const double* x, double* y, const double* r, Mode m, bool b
             reset();
             return fail();
         }
-    const bool dry = bypass || (m != Mode::Manual && p->dryAuto);
-    if (!dry)
-        std::copy_n(tmp, H, y);
-    else if (x != y)
-        std::copy_n(x, H, y);
+    // Returning the ratio to unity leaves an accumulated phase difference.
+    // Blend the two time-aligned signals only when Auto changes dry/wet route.
+    // Keep tracking under bypass, which always takes the exact dry path.
+    const bool autoDry = m != Mode::Manual && p->front.dryAuto();
+    const double* output = bypass || autoDry ? x : tmp;
+    int i = 0;
+    if (!bypass && p->lastAutoDry && *p->lastAutoDry != autoDry) {
+        static_assert(autoTransitionSamples > 1 && autoTransitionSamples <= H);
+        const double* from = autoDry ? tmp : x;
+        for (; i < autoTransitionSamples - 1; ++i) {
+            const double t = double(i) / (autoTransitionSamples - 1);
+            y[i] = std::lerp(from[i], output[i], t * t * (3. - 2. * t));
+        }
+    }
+    if (output != y) std::copy_n(output + i, H - i, y + i);
+    p->lastAutoDry = autoDry;
     return true;
 }
 } // namespace convturn
+
+#include "staged.inc"

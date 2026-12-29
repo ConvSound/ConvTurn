@@ -13,9 +13,11 @@ struct Pressure {
     void resetVoice() noexcept;
     void rebind(Frame&, int a, int b) noexcept;
     void prepare(Frame&, double returning) noexcept;
+    bool needsOnlyLastFallback(const Frame&) const noexcept;
     void estimate(Frame&) noexcept;
-    void rotate(Frame&) noexcept;
-    void support(Frame&, const Matrix& uncolored, double weight) noexcept;
+    // Process contiguous rows in order. The first range starts each hop.
+    void rotate(Frame&, int first = 0, int stop = H) noexcept;
+    void support(Frame&, const Matrix& uncolored, double weight, int first = 0, int stop = H) noexcept;
 
   private:
     struct Data;

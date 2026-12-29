@@ -5,7 +5,7 @@
 #import <CoreText/CoreText.h>
 #include <algorithm>
 #include <cmath>
-#include <numbers>
+#include "Controls.hpp"
 
 namespace design {
 // All sizes are macOS logical points.
@@ -100,34 +100,22 @@ inline NSString* pitchString(double st) {
     return [NSString stringWithFormat:@"%@%.2f", st < 0 ? @"−" : @"+", std::abs(st)];
 }
 
-constexpr double radiansPerSt = 38. * std::numbers::pi / 180.;
-inline void dial(NSPoint c, double st, bool enabled, bool hover, const Palette& p) {
-    auto position = [&](double value, double radius) {
-        const double angle = value * radiansPerSt;
+inline void dial(NSPoint c, double value, bool retune, bool hover, const Palette& p) {
+    auto position = [&](double v, double radius) {
+        const double angle = ctplugin::dialAngle(retune, v);
         return NSMakePoint(c.x + radius * std::sin(angle), c.y - radius * std::cos(angle));
     };
-    // The ratio range is asymmetric in semitones. Zero is vertical and each
-    // whole step subtends exactly 38 degrees, including at both endpoints.
-    const double low = 12. * std::log2(.8), high = 12. * std::log2(1.2);
-    for (int i = -38; i <= 31; ++i) {
-        bool major = i % 10 == 0, half = i % 5 == 0;
-        const double v = i / 10.;
+    ctplugin::dialTicks(retune, [&](double v, bool major, bool half) {
         const CGFloat length = major ? 14 : half ? 9 : 5;
-        auto color = enabled ? (major ? p.ink : p.note) : p.rule;
-        line(position(v, 92), position(v, 92 + length), color, major ? 2 : 1);
-        if (major) {
-            auto pt = position(v, 121);
-            NSString* numeral =
-                i == 0 ? @"0"
-                       : [NSString stringWithFormat:@"%@%d", i < 0 ? @"−" : @"+", std::abs(i / 10)];
-            label(numeral, pt.x, round(pt.y) + 5, font(14, i == 0 ? 700 : 500, true),
-                  enabled ? p.ink : p.note, .5);
-        }
-    }
-    for (double v : {low, high})
-        line(position(v, 92), position(v, 101), enabled ? p.ink : p.rule, 1.25);
-    circle(c.x, c.y, 82, enabled ? p.ink : p.rule);
-    if (enabled && hover) circle(c.x, c.y, 86, p.note, 1.);
-    line(position(st, 44), position(st, 82), p.bg, 3.);
+        line(position(v, 92), position(v, 92 + length), major ? p.ink : p.note, major ? 2 : 1);
+        if (!major) return;
+        auto pt = position(v, 121);
+        NSString* sign = retune || !v ? @"" : v < 0 ? @"−" : @"+";
+        auto numeral = [NSString stringWithFormat:@"%@%d", sign, std::abs(int(v))];
+        label(numeral, pt.x, round(pt.y) + 5, font(14, !v ? 700 : 500, true), p.ink, .5);
+    });
+    circle(c.x, c.y, 82, p.ink);
+    if (hover) circle(c.x, c.y, 86, p.note, 1.);
+    line(position(value, 44), position(value, 82), p.bg, 3.);
 }
 } // namespace design

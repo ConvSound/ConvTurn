@@ -39,8 +39,11 @@ ratio from sample 100 onward must leave samples 0 through 99 unchanged. The
 engine measures power on the uncolored target and advances the gain filters
 and phase clock in sample order.
 
-The block period is 5.33 ms. Execution time and buffering are separate. The
-[VST3 adapter](vst3.md) queues one block and reports 256 samples of latency.
+The block period is 5.33 ms. Execution time and buffering are separate.
+The [VST3 adapter](vst3.md#timing-and-automation) queues one block per
+channel and can split synthesis across host callbacks. At 48 kHz this
+adds 256 samples of latency. At 44.1, 88.2 and 96 kHz the adapter also
+accounts for the delay of the sample rate converters.
 
 ## Two estimates of the harmonics
 
@@ -109,9 +112,12 @@ y[n] = x[n] + \operatorname{Re}\sum_k
 \left(D_k[n] e^{i k \theta[n]} - Z_k[n]\right).
 $$
 
-Returning to unity stops the clock while preserving accumulated displacement.
-Hot bypass returns the input and keeps tracking. The
-[envelope stage](../src/convturn/_engine/_envelope.py) adjusts target gains to
+When $r[n] = 1$, the clock stops advancing. The accumulated phase
+displacement $\theta[n]$ stays in effect, so returning Pitch to 0 st
+after a shift can leave the harmonics out of phase with the original.
+Bypass returns the input while the engine continues tracking the voice.
+
+The [envelope stage](../src/convturn/_engine/_envelope.py) adjusts target gains to
 keep broad spectral peaks near their original frequencies. It uses neighboring
 harmonic evidence and constrains changes in the distribution of upper-band
 energy within a cycle.

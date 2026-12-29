@@ -11,7 +11,7 @@ next one.
 | --- | --- | --- |
 | [Python and CLI](#python-and-cli) | Recordings, streaming experiments and algorithm development | Python 3.11+, NumPy, SciPy |
 | [C++ engine](#c-engine) | Embedding the processor in an audio application | C++20, CMake 3.25+ |
-| [VST3 preview](#vst3-preview) | Manual pitch automation and automatic correction in a host | VST3 host, mono track, 48 kHz |
+| [VST3 plug-in](#vst3-plug-in) | Pitch automation and automatic correction in a host | Mono or stereo track at 44.1, 48, 88.2 or 96 kHz |
 
 ## Listen
 
@@ -119,30 +119,37 @@ cmake --build build/core --config Release
 The [C++ guide](docs/cpp.md) covers linking, Auto settings, reset, bypass
 and a [complete stream example](examples/cpp/stream.cpp).
 
-## VST3 preview
+## VST3 plug-in
 
-[![ConvTurn RT in Manual mode](docs/images/vst3.png)](docs/vst3.md)
+[![ConvTurn RT in Auto Singing mode, C major, 40 ms and 70% strength](docs/images/vst3.png)](docs/vst3.md)
 
-ConvTurn RT uses a native AppKit editor on macOS and VSTGUI on Windows
-and Linux. Both editors share the same controls and project state.
+Use ConvTurn RT on a **mono or stereo vocal track**. On a stereo track,
+each channel has its own pitch tracker and synthesis engine. Both follow
+the same controls. For a wide vocal effect, place the plug-in before
+stereo reverb or doubling.
 
-Hosts can automate **Pitch**, **Auto** and **Bypass**. Set Auto to Manual
-to use the Pitch control, or choose Singing or Speech for full-strength
-chromatic correction. At sample rates other than 48 kHz the plug-in passes
-delayed dry audio. Small buffers can cause dropouts.
-[Build the plug-in and try the editor](docs/vst3.md).
+The dial controls **Pitch** in Manual mode and **Retune** in Auto. Singing
+and Speech remember separate times (14 and 80 ms by default). Choose a
+**Key** and **Scale**, then adjust **Strength** from dry to full correction.
+Use **Bypass** to hear the original while pitch tracking continues.
+Hosts can automate all eight parameters, including mode and bypass.
+
+The macOS editor uses AppKit. Windows and Linux use VSTGUI.
+[VST3 guide](docs/vst3.md) · [Build from source](docs/vst3.md#build-the-plug-in)
 
 ## Real-time behavior
 
 Both streaming implementations analyze up to 2,048 samples ending at the
-last sample of the current block. Setting the ratio to 1 preserves the phase
-displacement accumulated so far. Bypass returns dry audio while tracking
-continues in the background.
+last sample of the current block. At 48 kHz a new block arrives every
+**5.33 ms**. Python does not reliably meet that deadline.
 
-At 48 kHz a new block arrives every **5.33 ms**. Python does not reliably
-meet that deadline. The VST3 adapter adds 256 samples of buffering and
-reports this delay to the host. Audio device buffers and host scheduling
-also affect monitoring latency.
+The VST3 plug-in reports 256 samples of latency at 48 kHz and about 8 ms
+at 44.1, 88.2 and 96 kHz. At other rates it returns delayed dry audio.
+
+Start with a host buffer of **256 samples at 44.1 or 48 kHz** or **512 at
+88.2 or 96 kHz**. Device buffers and host scheduling affect monitoring
+latency. The [plug-in delay](docs/vst3.md#timing-and-automation) stays
+the same when you change the buffer size.
 
 [How the algorithm works](docs/algorithm.md) · [Manual checks and benchmarks](CONTRIBUTING.md#testing)
 

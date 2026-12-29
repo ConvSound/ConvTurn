@@ -1,10 +1,153 @@
-# ConvTurn RT · VST3 preview
+# ConvTurn RT · VST3 plug-in
 
-Use a **mono track in a 48 kHz session**. At other positive sample rates,
-the plug-in passes the dry signal through the same delay. Stereo buses are
-unsupported.
+Use a **mono or stereo track** in a **44.1, 48, 88.2 or 96 kHz** session.
+Start with a host buffer of **256 samples at 44.1 or 48 kHz** or **512 at
+88.2 or 96 kHz**. For a shorter monitoring delay, try a smaller buffer
+and check for dropouts with the rest of your session playing.
 
-![ConvTurn RT in Manual mode, raising the voice by one semitone](images/vst3.png)
+![Auto Singing in C major with 40 ms Retune and 70% Strength](images/vst3.png)
+
+## First listen
+
+1. Insert **ConvTurn RT** on a solo vocal track and start playback.
+   The default is **Manual** at **0 st**. Press **+** once to
+   raise the voice by one semitone.
+2. Click **Bypass** to hear the original, then **Activate** to switch back.
+3. Select **Auto Singing** and leave **Scale** on **Chromatic**. Listen to
+   a sustained vowel and the change to the next note. Lower **Strength**
+   for a lighter touch or increase **Retune** for a slower correction.
+
+To try the settings shown above, set **Key** to C and **Scale** to Major.
+Enter `40` in the Retune readout and drag Strength to 70%.
+
+## Track setup
+
+Match the input and output layout. Use mono in and out for a mono source,
+or stereo in and out for a stereo recording of one voice. The plug-in
+processes left and right independently with the same parameter settings.
+A silent channel stays silent. Identical channels get identical results.
+
+The editor footer shows the session rate, channel layout and reported
+latency when the host connects the processor and editor. Until then, it
+lists the supported rates and layouts.
+
+For vocals recorded with two microphones or with stereo effects, the two
+pitch trackers can make different decisions and change the stereo image.
+For a centered vocal with stereo ambience, insert ConvTurn RT before the
+reverb or delay. Overlapping vocal parts can confuse the pitch tracker.
+
+## Controls
+
+Use **Manual** to transpose a voice. For automatic tuning, select
+**Auto Singing** to follow the center of a sung note or **Auto Speech** to follow
+the measured pitch. The large dial switches between Pitch and the active
+mode's Retune time. Switching modes preserves all three values.
+
+| ID | Host parameter | Range or choices | Default |
+| --- | --- | --- | --- |
+| 0 | Pitch | 0.8× to 1.2×, displayed as −3.86 to +3.16 st | 0 st |
+| 1 | Auto | Manual, Singing, Speech | Manual |
+| 2 | Bypass | Off, On | Off |
+| 3 | Singing Retune | 0–200 ms in 1 ms steps | 14 ms |
+| 4 | Speech Retune | 0–200 ms in 1 ms steps | 80 ms |
+| 5 | Key | C through B in semitone steps | C |
+| 6 | Scale | Chromatic, Major, Natural minor | Chromatic |
+| 7 | Strength | 0–100% in 1% steps | 100% |
+
+You can automate all eight parameters. Both Auto modes share Key, Scale
+and Strength. You can set them in Manual without affecting the pitch shift.
+
+- **Retune** controls how quickly the voice moves toward the target note.
+  At 0 ms, correction follows the target without smoothing. Auto Singing
+  still takes glides and vibrato into account.
+- **Key** sets the root note for **Major** and **Natural minor**.
+  **Chromatic** uses all twelve notes, so changing Key has no effect.
+  If a change of key or scale rules out the current target, Auto chooses
+  a new one even during a held note.
+- **Strength** controls how far the pitch moves toward the target.
+  At 50%, a steady note 20 cents flat moves about 10 cents closer to
+  the target. At 0%, you hear the original while pitch tracking continues.
+- **Bypass** lets you compare the processed voice with the original in
+  any mode. Both stay aligned in time.
+
+### Using the editor
+
+Drag the dial vertically. Hold Shift while dragging for finer control.
+The − and + buttons step by a semitone or a millisecond. Double-click the
+dial or choose Reset to restore its current parameter's default. Click the
+readout to type a value, then press Return to apply or Esc to cancel.
+
+Drag Strength to adjust it immediately. Double-click the track to reset
+to 100%. A single click sets the position after the double-click interval.
+Changing Strength from the host or leaving the editor cancels a pending click.
+
+The button in the lower right switches between light and dark themes.
+
+Use Tab and Shift+Tab to move between controls. Arrow keys step through
+modes, keys and scales. On the dial they adjust Pitch by 0.01 st or Retune
+by 1 ms. On Strength they adjust by 1%. Hold Shift with the arrows for
+1 st, 10 ms or 10%. Home resets the dial. On Strength, Home and End select
+0% and 100%. The AppKit editor exposes individual accessibility controls.
+For screen reader access with VSTGUI, use the host's parameter list.
+
+## Timing and automation
+
+The plug-in accepts 32-bit and 64-bit floating-point audio. It reports the
+following latency to the host for both mono and stereo. Changing the host
+buffer size does not change these values.
+
+| Session rate | Latency in samples | Latency in ms | Maximum drain in samples |
+| --- | ---: | ---: | ---: |
+| 44.1 kHz | 364 | 8.25 | 503 |
+| 48 kHz | 256 | 5.33 | 268 |
+| 88.2 kHz | 706 | 8.00 | 963 |
+| 96 kHz | 768 | 8.00 | 1,048 |
+
+For a custom host, use `getLatencySamples()` to align the output. At the
+end of the input, send up to `getTailSamples()` silent samples to collect
+the remaining output. This count already includes the latency. Unsupported
+positive sample rates pass delayed dry audio with a 256-sample delay.
+
+### Processing and buffer size
+
+Each channel runs at 48 kHz in blocks of 256 samples. The plug-in can
+spread synthesis across callbacks as the host requests more output.
+Small buffers leave less time for each callback. For example, 128 samples
+allow 2.67 ms at 48 kHz and 1.33 ms at 96 kHz. If you hear dropouts,
+increase the buffer size, especially on stereo tracks or at high rates.
+
+At 48 kHz the plug-in skips sample rate conversion. At the other supported
+rates it resamples the input for analysis, then converts only the difference
+between processed and unprocessed audio back to the session rate. It adds
+that correction to the delayed original. This preserves the input bandwidth,
+so high frequencies outside the correction band can remain at their original
+pitch.
+
+### Automation
+
+- **Pitch** interpolates linearly in frequency ratio between host automation
+  points. To draw an abrupt step, place points on adjacent samples.
+- **Bypass** selects the delayed dry input at the specified host sample.
+  Normalized values of 0.5 and above turn bypass on. Tracking and synthesis
+  continue, so releasing bypass uses the current processing state.
+- **Auto, both Retune times, Key, Scale and Strength** take effect together
+  at the first sample of an internal block. At 48 kHz, a point at sample 256
+  applies to the block starting at 256. A point at 257 first applies at 512.
+  Splitting a block across host buffers preserves this timing. A parameter
+  flush without audio updates stored values without advancing the sample clock.
+
+At 44.1, 88.2 and 96 kHz, the return filter shifts the center of a Pitch
+change about 1.3–1.5 ms later relative to the delayed audio. This keeps the
+start of the change from preceding its automation point. Block-based controls
+can also wait for the next internal block. Bypass follows the host clock
+directly.
+
+If playback starts in Auto with Strength at 0%, you hear the original
+after the reported latency until you raise Strength or switch to Manual.
+During playback, entering or leaving this dry state introduces a short
+crossfade (96 samples at 48 kHz, or 2 ms). At other rates the return
+filter can extend the transition. The level can dip briefly if the two
+signals are out of phase. Bypass switches directly.
 
 ## Build the plug-in
 
@@ -90,62 +233,26 @@ cmake --build "$build" --target ct_editor_host
 open "$build/ConvTurn Preview.app"
 ```
 
-## Controls
-
-The host exposes three automation parameters. **Pitch** sets the manual
-shift, **Auto** selects Manual, Singing or Speech, and **Bypass** switches
-to the delayed input.
-
-- **Manual** shifts pitch from 0.8× to 1.2× (about −3.86 to +3.16 semitones).
-  Type a value in the readout or drag the dial vertically. Hold Shift to
-  fine-tune. Double-click the dial to return to zero.
-- **Auto Singing** follows the center of a sung note with 14 ms smoothing.
-  **Auto Speech** follows the measured pitch with 80 ms smoothing. Both
-  correct toward the nearest chromatic note at full strength. Pitch automation
-  remains stored while Auto is active and takes effect on return to Manual.
-- **Bypass** returns the delayed dry signal while tracking stays active.
-  Resetting Pitch to zero preserves any accumulated phase displacement.
-- The bottom-right button switches between light and dark appearances for
-  the current editor. The project stores Pitch, Auto and Bypass.
-
-Use Tab and Shift+Tab to move between controls. The AppKit editor exposes
-individual controls to VoiceOver. With the VSTGUI editor, use the host's
-parameter list for screen reader access to Pitch, Auto and Bypass.
-
-## Timing and automation
-
-The plug-in reports **256 samples of latency** (5.33 ms at 48 kHz). Its
-adapter sends each completed block to the native engine and delivers the
-result during the next 256 samples. The first block is silent. When driving
-the plug-in directly, send 256 silent samples at the end to drain the queue.
-
-The plug-in accepts 32-bit and 64-bit floating-point audio. Pitch automation
-interpolates linearly in frequency ratio. Bypass changes at the specified
-sample. Auto changes at the start of the next internal block if a switch
-arrives mid-block.
-
-**Small buffers can cause dropouts.** A 64-sample callback has only 1.33 ms
-at 48 kHz. The callback that completes an internal block runs all 256 samples
-of DSP. Start with a host buffer of 256 or 512 samples and check your session
-under load. This preview can miss callback deadlines.
-
 ## Check a build
 
 These commands run the SDK validator and a small host that compares the
-loaded bundle against the C++ engine. The host checks automation, bypass,
-state recall, timing and sample accuracy using generated input.
+loaded bundle against the C++ engine at 48 kHz. Run the host again with
+`--stream` to check both channel layouts at all four session rates,
+including in-place processing, bypass and the end of the stream.
 
 ```sh
 cmake --build "$build" --config Release --target validator ct_vst_host
 "$build/bin/Release/validator" -e "$build/VST3/Release/ConvTurnRT.vst3"
 "$build/bin/Release/ct_vst_host" "$build/VST3/Release/ConvTurnRT.vst3"
+"$build/bin/Release/ct_vst_host" "$build/VST3/Release/ConvTurnRT.vst3" --stream
 ```
 
-In PowerShell, replace the last two commands with
+In PowerShell, replace the last three commands with
 
 ```powershell
 & "$build/bin/Release/validator.exe" -e "$build/VST3/Release/ConvTurnRT.vst3"
 & "$build/bin/Release/ct_vst_host.exe" "$build/VST3/Release/ConvTurnRT.vst3"
+& "$build/bin/Release/ct_vst_host.exe" "$build/VST3/Release/ConvTurnRT.vst3" --stream
 ```
 
 `peakError` compares the delayed output with the native reference.
@@ -157,7 +264,26 @@ in memory, use a Python environment with NumPy and SciPy.
 
 ```sh
 python plugins/vst3/check_voices.py "$build"
+python plugins/vst3/check_voices.py "$build" --mode speech
 ```
+
+On macOS, run the allocation probe and the silent editor checks from a
+logged-in desktop session. The editor host exercises pointer and keyboard
+gestures, host automation, parameter recall and audio processing. Its last
+argument names a directory for PNG captures.
+
+```sh
+cmake --build "$build" --target ct_editor_host
+plugin="$build/VST3/Release/ConvTurnRT.vst3"
+preview="$build/ConvTurn Preview.app/Contents/MacOS/ConvTurn Preview"
+"$build/bin/Release/ct_vst_host" "$plugin" --audit
+"$preview" "$plugin" "$build/captures"
+"$preview" "$plugin" --write-state "$build/controls.state"
+"$preview" "$plugin" --read-state "$build/controls.state"
+```
+
+To check that AppKit and VSTGUI recall the same settings, write the
+state file with one editor and read it with the other.
 
 ## Credits
 

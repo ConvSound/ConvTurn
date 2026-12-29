@@ -10,13 +10,15 @@ struct Front {
     ~Front();
     Front(const Front&) = delete;
     Front& operator=(const Front&) = delete;
+    bool setAutoSettings(const AutoSettings& settings) noexcept;
+    bool dryAuto() const noexcept;
     void observe(Frame& f, const double* x) noexcept;
     double carrierProposal(const Frame& f, double old) noexcept;
     double peakHz() const noexcept;
     void controls(Frame& f, Mode mode) noexcept;
     void resetVoice(Frame& f) noexcept;
     void rebind(Frame& f, int a, int b) noexcept;
-    void source(Frame& f) noexcept;
+    void source(Frame& f, bool lastFallbackOnly = false) noexcept;
     void reset() noexcept;
 
   private:
