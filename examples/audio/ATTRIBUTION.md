@@ -24,7 +24,8 @@ byte-for-byte copies of the original WAVs with new filenames.
 
 ## Processing by Zeng Cheng, 2026
 
-ConvTurn 0.9.0 rendered three comparisons for each take.
+ConvTurn 1.0.0 rendered three comparisons for each take. The six processed
+files match the listening examples on the ConvSound website.
 
 - `male-plus1.wav` and `female-plus1.wav` raise the pitch by one semitone.
 - `male-auto.wav` and `female-auto.wav` use Singing mode to correct the
@@ -35,12 +36,21 @@ ConvTurn 0.9.0 rendered three comparisons for each take.
 - `female-major.wav` uses Singing mode in C major at 70% strength with
   40 ms smoothing.
 
-[The rendering script](../render.py) reads the original mono PCM16 inputs.
-ConvTurn resamples each take from 44.1 to 48 kHz, processes 256 samples
-at a time, then resamples back to 44.1 kHz and trims to the original
-sample count. Both conversions use SciPy’s polyphase resampler. The script
-rounds the returned float32 samples to PCM16 and checks for clipping.
-No gain adjustment was applied.
+[The rendering script](../render.py) reads each complete mono PCM16
+recording at 44,100 Hz. F2 has 658,667 samples and M3 has 622,730.
+The [portable C++20 renderer](../cpp/render.cpp) uses ConvTurn's stream
+adapter to handle sample rate conversion. For the curve, sample `n` of
+`N` receives a shift of `2 sin(2πn / (N − 1))` semitones. The first
+and last samples are at unison.
+
+The renderer appends 364 zero samples and removes the 364 samples of
+processing latency. It preserves the original length and gain. Each
+float32 sample is multiplied by 32,768 and rounded to the nearest
+integer, with ties to even. The script rejects non-finite samples and
+values outside the PCM16 range. No dither or normalization was applied.
+
+See [Reproduce the examples](../../README.md#reproduce-the-examples) for
+build instructions and the difference between the C++ and Python paths.
 
 Use of these recordings does not imply endorsement by the singers or
 dataset creators.

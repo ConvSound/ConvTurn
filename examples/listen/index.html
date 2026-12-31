@@ -11,7 +11,7 @@
 <main>
   <header>
     <img width="206" src="../../plugins/vst3/editor/art/ConvTurn.svg" alt="ConvTurn">
-    <span class="meta">Listening room &nbsp; / &nbsp; 0.9.0</span>
+    <span class="meta">Rendered with ConvTurn 1.0.0</span>
   </header>
   <div class="title">
     <div>
@@ -53,11 +53,26 @@
   <p role="status" id="status">Loading recordings…</p>
   <footer>
     <img width="155" src="../../plugins/vst3/editor/art/ConvSound-Studio.svg" alt="ConvSound Studio">
-    <p>Recordings from <a href="https://doi.org/10.5281/zenodo.1442513">VocalSet 1.2</a>
+    <div class="credits">
+      <p>Recordings from <a href="https://doi.org/10.5281/zenodo.1442513">VocalSet 1.2</a>
       by Julia Wilkins, Prem Seetharaman, Alison Wahl and Bryan Pardo.
       Pitch shifting and correction by Zeng Cheng, 2026.
       Audio licensed under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.
       <a href="https://github.com/ConvSound/ConvTurn">Source code</a>.</p>
+      <details>
+        <summary>Credits</summary>
+        <p>F2 and M3 sing the complete straight takes from VocalSet 1.2. When
+          sharing these recordings or adaptations, credit the creators, link
+          to the license and describe your changes.</p>
+        <p>Pitch raises each voice by one semitone. Auto Singing uses chromatic
+          tuning at A4 = 440 Hz, full strength and 14 ms retune. The soprano’s
+          C major example uses 70% strength and 40 ms retune.</p>
+        <p>The tenor’s pitch curve follows a single sine cycle from unison to
+          +2 semitones, through unison to −2 and back. ConvTurn 1.0.0 uses the
+          portable C++20 engine. All eight mono files retain the original
+          duration and gain at 44.1 kHz, 16-bit PCM.</p>
+      </details>
+    </div>
   </footer>
 </main>
 <script id="audio" type="application/json">{}</script>

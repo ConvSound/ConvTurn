@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 option(CT_PORTABLE "Use portable DSP and VSTGUI even on macOS" OFF)
 option(CT_PLUGIN "Build the VST3 plug-in" OFF)
 option(CT_TESTS "Build the native checks and benchmark" OFF)
-option(CT_EXAMPLES "Build the C++ streaming example" OFF)
+option(CT_EXAMPLES "Build the C++ streaming and rendering examples" OFF)
 
 if(CT_PLUGIN AND CMAKE_HOST_APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET
    AND (NOT CMAKE_SYSTEM_NAME OR CMAKE_SYSTEM_NAME STREQUAL "Darwin"))
@@ -70,6 +70,9 @@ endif()
 if(CT_EXAMPLES)
     add_executable(ct_stream examples/cpp/stream.cpp)
     target_link_libraries(ct_stream PRIVATE ConvTurn::convturn)
+    add_executable(ct_render examples/cpp/render.cpp)
+    target_link_libraries(ct_render PRIVATE ConvTurn::convturn)
+    ct_precise_math(ct_render)
 endif()
 
 if(CT_TESTS)

@@ -36,7 +36,8 @@ Press **Space** to play, **1–4** to switch versions and **Set in** and
 
 The [VocalSet 1.2](https://doi.org/10.5281/zenodo.1442513) recordings and
 adaptations are available under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-All eight WAVs are mono 44.1 kHz PCM16. No gain adjustment was applied.
+All eight WAVs are mono 44.1 kHz PCM16. ConvTurn 1.0.0 rendered the six
+comparisons at the original length, with no gain adjustment.
 [Recording credits and processing details](examples/audio/ATTRIBUTION.md)
 
 ## Python and CLI
@@ -155,19 +156,25 @@ the same when you change the buffer size.
 
 ## Reproduce the examples
 
-Run the [render script](examples/render.py) with a new output directory.
+Build the [portable C++20 renderer](examples/cpp/render.cpp) and use the
+[Python script](examples/render.py) to read and write the WAVs. Install
+NumPy and SciPy as described [above](#python-and-cli). Choose a new output
+directory so the bundled recordings stay intact.
 
 ```sh
-python examples/render.py renders
+cmake -S . -B build/listen -DCT_PORTABLE=ON -DCT_EXAMPLES=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build/listen --config Release --target ct_render
+python examples/render.py renders --renderer build/listen/ct_render
 ```
 
-The bundled examples used these versions.
+With Visual Studio, pass `build/listen/Release/ct_render.exe`. The reference
+build used Apple Clang 21.0.0 on macOS arm64 with CPython 3.11.15,
+NumPy 2.4.3 and SciPy 1.17.1. Math libraries can affect the last bit of
+individual samples.
 
-| Component | Version |
-| --- | --- |
-| CPython | 3.11.15 |
-| NumPy | 2.4.3 |
-| SciPy | 1.17.1 |
+To try the Python API on the same material, install ConvTurn and run
+`python examples/render.py python-renders`. This path uses SciPy for
+resampling and can produce different samples from the C++ stream.
 
 ## Credits and licensing
 
