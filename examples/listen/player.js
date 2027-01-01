@@ -158,8 +158,11 @@ async function load(voice) {
     byId("status").textContent = "Space to play or pause. Use 1–4 to switch takes in sync. Drag the waveform to seek.";
   } catch (error) {
     cache.delete(voice);
-    if (singer === voice) byId("status").textContent =
-      "Audio could not be loaded. Run python examples/listen.py player.html and open player.html.";
+    if (singer === voice) {
+      byId("status").textContent = Object.keys(embedded).length
+        ? "Audio could not be loaded. Download ConvTurn-Listening-Room.html again and open it in your browser."
+        : "Audio could not be loaded. From the project root, run python examples/listen.py player.html and open player.html.";
+    }
   }
 }
 

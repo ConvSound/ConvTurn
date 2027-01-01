@@ -23,6 +23,10 @@ function(ct_precise_math target)
         target_compile_options(${target} PRIVATE /fp:precise /utf-8)
     elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(${target} PRIVATE -fno-fast-math -ffp-contract=off)
+        if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+            # Keep whole-hop and staged transfers bit-identical with MinGW math.
+            target_compile_options(${target} PRIVATE -frounding-math)
+        endif()
     endif()
 endfunction()
 

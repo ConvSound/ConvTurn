@@ -4,9 +4,21 @@ Shift the pitch of a solo voice or correct notes toward a chromatic, major
 or natural minor scale. ConvTurn requires Python 3.11+, NumPy 1.26+ and
 SciPy 1.12+.
 
+## Install
+
+Download the [Python wheel](https://github.com/ConvSound/ConvTurn/releases/download/v1.0.0/convturn-1.0.0-py3-none-any.whl)
+and run these commands from your download folder.
+
+```sh
+python -m pip install convturn-1.0.0-py3-none-any.whl
+convturn --version
+```
+
+If you have the source instead, run `python -m pip install .` in the
+directory containing `pyproject.toml`.
+
 ## Process a recording
 
-From the unpacked source directory, run `python -m pip install .`.
 Use a mono integer PCM WAV file and a new output path for each command.
 
 ```sh

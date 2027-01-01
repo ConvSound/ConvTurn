@@ -7,6 +7,42 @@ and check for dropouts with the rest of your session playing.
 
 ![Auto Singing in C major with 40 ms Retune and 70% Strength](images/vst3.png)
 
+## Installation
+
+Choose your system on the [release page](https://github.com/ConvSound/ConvTurn/releases/tag/v1.0.0).
+Quit your DAW and unzip the download. Find `ConvTurnRT.vst3` beside
+`README.txt` and copy the entire folder to the location below. Create the
+destination folder if needed.
+
+| System | VST3 folder |
+| --- | --- |
+| macOS 13+ · Apple silicon and Intel | `~/Library/Audio/Plug-Ins/VST3/` |
+| Windows x64 | `C:\Program Files\Common Files\VST3\` |
+| Linux x86_64 · X11 | `~/.vst3/` |
+
+Start your DAW and rescan VST3 plug-ins. Look for **ConvTurn RT** under
+**ConvSound**. If it is missing, check that the host scans the destination
+and that the installed folder contains `Contents`. Keep only one copy in
+the host's search paths.
+
+- **macOS** — The bundle is ad hoc signed and has not been notarized by Apple.
+- **Windows** — The x64 plug-in is unsigned. Install the outer `ConvTurnRT.vst3`
+  folder. The file of the same name inside `Contents\x86_64-win\` needs the
+  rest of the bundle.
+  The separate `Build` folder is only for [rebuilding the plug-in](#windows).
+  If your host scans per-user plug-ins, you can also install to
+  `%LOCALAPPDATA%\Programs\Common\VST3\`.
+- **Linux** — The download targets Ubuntu 24.04 and compatible systems.
+  It requires glibc 2.38 or newer, libstdc++ providing `GLIBCXX_3.4.32`
+  and the runtime libraries listed in `README.txt`. If scanning fails, run
+  `ldd -r ConvTurnRT.vst3/Contents/x86_64-linux/ConvTurnRT.so` from the
+  extracted directory and check for missing libraries or symbols.
+
+If the Linux plug-in loads but its editor does not open, check that the
+host supports X11 embedding and provides a VST3 event loop (`IRunLoop`).
+The release build cannot embed a native Wayland view. You can also use
+the host's parameter list if available.
+
 ## First listen
 
 1. Insert **ConvTurn RT** on a solo vocal track and start playback.
@@ -151,21 +187,20 @@ signals are out of phase. Bypass switches directly.
 
 ## Build the plug-in
 
-Build on the target OS with CMake 3.25 or later and Git. The macOS build
-uses Apple Accelerate and an AppKit editor written in Objective-C++.
+For a native build, use CMake 3.25 or later and Git on the target OS.
+The macOS build uses Apple Accelerate and an AppKit editor written in Objective-C++.
 Windows and Linux use the portable C++20 backend and a
 [VSTGUI editor](../plugins/vst3/editor/vstgui/Snapshots/0A8AAEE2205E4374B9DE919C5E771457_snapshot_2.0x.png).
 Both editors use the same VST3 controller, parameter IDs and saved state.
 
-| Target | Toolchain | Verification |
-| --- | --- | --- |
-| macOS 13+ | Apple Clang, macOS SDK, Ninja | Universal build (arm64 and x86_64), host checks on Apple Silicon |
-| Windows x64 | Visual Studio 2022 with Desktop development with C++ | Native plug-in build and host testing pending |
-| Linux x86_64 | GCC 13+, Ninja, pkg-config | Native plug-in build and host testing pending |
+| Target | Toolchain |
+| --- | --- |
+| macOS 13+ | Apple Clang, macOS SDK, Ninja |
+| Windows x64 | Visual Studio 2022 with Desktop development with C++ |
+| Linux x86_64 | GCC 13+, Ninja, pkg-config |
 
-On Linux, the default editor requires a host that supports X11 embedding.
-Install the [SDK development packages](https://steinbergmedia.github.io/vst3_dev_portal/pages/Getting+Started/How+to+setup+my+system.html#for-linux)
-for X11, XCB, keyboard input, fonts, Cairo, GTKmm and SQLite. Even for X11,
+On Linux, install the [SDK development packages](https://steinbergmedia.github.io/vst3_dev_portal/pages/Getting+Started/How+to+setup+my+system.html#for-linux)
+for X11, XCB, xkbcommon, fonts, Cairo, Pango, GTKmm, atkmm and SQLite. Even for X11,
 VSTGUI checks for Wayland headers, protocols and `wayland-scanner` at build time
 (`libwayland-dev`, `wayland-protocols` and `libwayland-bin` on Ubuntu).
 
@@ -210,6 +245,14 @@ cmake --build "$build" --target ConvTurnRT
 
 ### Windows
 
+The Windows x64 release was cross-compiled on macOS with Zig 0.14.1.
+To reproduce it, use `ConvTurn-1.0.0-source.zip` and follow `Build/BUILD.md`
+in the Windows ZIP. That recipe covers the SDK patch, `moduleinfo.json`,
+runtime notices and tests for `windows-out/ConvTurnRT.vst3`.
+
+For a native Visual Studio 2022 build, fetch the SDK as described above,
+then run these commands in PowerShell from the repository root.
+
 ```powershell
 $build = "build/vst3"
 cmake -S . -B "$build" -G "Visual Studio 17 2022" -A x64 -DCT_PLUGIN=ON
@@ -218,10 +261,9 @@ cmake --build "$build" --config Release --target ConvTurnRT
 
 ### Load the plug-in
 
-The plug-in is at `VST3/Release/ConvTurnRT.vst3` inside the selected build
-directory. Point the host at the build output or copy
-the entire bundle to your VST3 folder, then rescan. Keep only one copy in
-the host's search paths. Look for **ConvTurn RT** under **ConvSound**.
+Native builds place the plug-in at `VST3/Release/ConvTurnRT.vst3` inside
+the selected build directory. Point the host there or follow the
+[installation steps](#installation) above.
 
 ### Try the editor without a DAW on macOS
 

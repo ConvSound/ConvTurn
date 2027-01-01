@@ -2,16 +2,21 @@
 
 **Pitch shifting and automatic pitch correction for a single vocal line.**
 
-Shift a voice by a fixed interval, draw a continuous pitch curve or tune
-a melody to a scale. ConvTurn's streaming engine is designed for real-time
-processing. It works on the current block of audio without waiting for the
-next one.
+[Listen to the examples](https://convsound.com/convturn/#listen) · [Try your own recording](https://convsound.com/convturn/#try) · [Download the offline player](https://github.com/ConvSound/ConvTurn/releases/download/v1.0.0/ConvTurn-Listening-Room.html)
 
-| Start here | Use it for | Requirements |
-| --- | --- | --- |
-| [Python and CLI](#python-and-cli) | Recordings, streaming experiments and algorithm development | Python 3.11+, NumPy, SciPy |
-| [C++ engine](#c-engine) | Embedding the processor in an audio application | C++20, CMake 3.25+ |
-| [VST3 plug-in](#vst3-plug-in) | Pitch automation and automatic correction in a host | Mono or stereo track at 44.1, 48, 88.2 or 96 kHz |
+In **Your take**, choose a file and click **Render** to process it locally in your browser.
+For real-time pitch shifting and tuning in a DAW, install **ConvTurn RT**.
+
+| VST3 download · 1.0.0 | Installation folder |
+| --- | --- |
+| [macOS 13+ · Apple silicon and Intel](https://github.com/ConvSound/ConvTurn/releases/download/v1.0.0/ConvTurnRT-1.0.0-macOS-Universal.zip) | `~/Library/Audio/Plug-Ins/VST3/` |
+| [Windows x64](https://github.com/ConvSound/ConvTurn/releases/download/v1.0.0/ConvTurnRT-1.0.0-Windows-x64.zip) | `C:\Program Files\Common Files\VST3\` |
+| [Linux x86_64 · X11](https://github.com/ConvSound/ConvTurn/releases/download/v1.0.0/ConvTurnRT-1.0.0-Linux-x86_64.zip) | `~/.vst3/` |
+
+Quit your DAW, unzip the download and copy the entire `ConvTurnRT.vst3`
+folder to the location above. Reopen your DAW and rescan VST3 plug-ins.
+
+[Installation guide](docs/vst3.md#installation) · [Plug-in controls](#vst3-plug-in) · [Python and CLI](#python-and-cli) · [C++ engine](#c-engine) · [Release notes](https://github.com/ConvSound/ConvTurn/releases/tag/v1.0.0)
 
 ## Listen
 
@@ -24,15 +29,11 @@ nearest chromatic pitch, leaving room for vibrato.
 | M3 · Tenor | [Dry](examples/audio/male.wav) | [+1](examples/audio/male-plus1.wav) | [Singing](examples/audio/male-auto.wav) | [Continuous ±2 semitones](examples/audio/male-curve.wav) |
 | F2 · Soprano | [Dry](examples/audio/female.wav) | [+1](examples/audio/female-plus1.wav) | [Singing](examples/audio/female-auto.wav) | [C major · 70%](examples/audio/female-major.wav) |
 
-To compare the takes in sync, run this command from the repository root
-and open the resulting HTML file in a browser. The player works offline.
-
-```sh
-python examples/listen.py player.html
-```
-
+Open the downloaded HTML file in a browser to compare the takes in sync.
 Press **Space** to play, **1–4** to switch versions and **Set in** and
 **Set out** to loop a phrase. Press **Esc** to clear the loop.
+To build the same player from source, run `python examples/listen.py player.html`
+from the repository root.
 
 The [VocalSet 1.2](https://doi.org/10.5281/zenodo.1442513) recordings and
 adaptations are available under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
@@ -42,14 +43,19 @@ comparisons at the original length, with no gain adjustment.
 
 ## Python and CLI
 
-Run from the repository root. The Python package uses NumPy 1.26+ and
-SciPy 1.12+. It installs independently of the native engine and plug-in.
+To process your own WAV file, [install the wheel](src/README.md#install).
+The package requires Python 3.11+, NumPy 1.26+ and SciPy 1.12+.
+To try the bundled examples, run these commands from the repository root.
 
 ```sh
 python -m pip install .
 convturn pitch examples/audio/male.wav raised.wav --semitones 1
 convturn auto examples/audio/female.wav tuned.wav --mode singing
 ```
+
+The CLI uses the Python engine with SciPy resampling, so individual samples
+can differ from the bundled WAVs. To reproduce those files, use the
+[C++ renderer](#reproduce-the-examples).
 
 The CLI accepts mono integer PCM WAV files (8, 16, 24 or 32 bit), preserves
 the input sample rate and PCM width, clips to the output range and refuses
@@ -124,10 +130,13 @@ and a [complete stream example](examples/cpp/stream.cpp).
 
 [![ConvTurn RT in Auto Singing mode, C major, 40 ms and 70% strength](docs/images/vst3.png)](docs/vst3.md)
 
-Use ConvTurn RT on a **mono or stereo vocal track**. On a stereo track,
-each channel has its own pitch tracker and synthesis engine. Both follow
-the same controls. For a wide vocal effect, place the plug-in before
-stereo reverb or doubling.
+Use ConvTurn RT on a **mono or stereo vocal track** at **44.1, 48, 88.2
+or 96 kHz**. Shift the voice by a fixed interval, automate **Pitch** in
+your DAW or tune a melody to a scale.
+
+On a stereo track, each channel has its own pitch tracker and synthesis
+engine. Both follow the same controls. For a wide vocal effect, place the
+plug-in before stereo reverb or doubling.
 
 The dial controls **Pitch** in Manual mode and **Retune** in Auto. Singing
 and Speech remember separate times (14 and 80 ms by default). Choose a
@@ -141,8 +150,9 @@ The macOS editor uses AppKit. Windows and Linux use VSTGUI.
 ## Real-time behavior
 
 Both streaming implementations analyze up to 2,048 samples ending at the
-last sample of the current block. At 48 kHz a new block arrives every
-**5.33 ms**. Python does not reliably meet that deadline.
+last sample of the current block. Neither waits for the next block.
+At 48 kHz a new block arrives every **5.33 ms**. Python does not reliably
+meet that deadline.
 
 The VST3 plug-in reports 256 samples of latency at 48 kHz and about 8 ms
 at 44.1, 88.2 and 96 kHz. At other rates it returns delayed dry audio.
@@ -172,9 +182,8 @@ build used Apple Clang 21.0.0 on macOS arm64 with CPython 3.11.15,
 NumPy 2.4.3 and SciPy 1.17.1. Math libraries can affect the last bit of
 individual samples.
 
-To try the Python API on the same material, install ConvTurn and run
-`python examples/render.py python-renders`. This path uses SciPy for
-resampling and can produce different samples from the C++ stream.
+To try the [Python API](#python-and-cli) on the same material, install
+ConvTurn and run `python examples/render.py python-renders`.
 
 ## Credits and licensing
 
